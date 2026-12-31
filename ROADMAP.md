@@ -7,10 +7,8 @@ Status of features and what's next. Move items to CHANGELOG.md when they ship.
 - AI from the user's own source: Claude Code (local launcher), Claude API key, Chrome built-in AI, or key sentences with no AI
 - Nested folders; link several local folders at once (names only), merge on re-link, "Update from computer"
 - English home page, Harvard crimson palette; notes hub
-- Reader: focus ruler, read aloud, paper card, 划重点
-
-## Open decisions for the owner
-1. **Reader UI language.** Home and notes are English; the reader is still Chinese. Switch the reader to English too, or add an EN/中文 toggle?
+- Reader: focus ruler, read aloud, paper card, key points; English interface with Chinese answers and translation as a feature
+- AI pill and Set up AI banner on the home page
 
 ## Next candidates (owner picked from these before; not built yet)
 - **Reading sessions:** Pomodoro-style timer with a page goal, break nudges and a per-paper time log.

@@ -92,7 +92,7 @@ Storage is per browser and per site address. The GitHub Pages site and `localhos
 
 **State (per doc):**
 - `annotations`: `[{id, type: "highlight"|"underline", color: yellow|green|blue|pink, text, rects: [{p, x, y, w, h}], note, createdAt, by?: "claude", asked?: true}]`. Rect coordinates are **fractions of the page (0–1, top-left origin)**, so they survive zoom.
-- `chat`: `[{id, role, content, kind?: "summary", key?, source?, quote?, prompt?, withDoc?, added?, missed?, undone?, error?}]`
+- `chat`: `[{id, role, content, kind?: "summary" | "translate", key?, source?, quote?, prompt?, withDoc?, added?, missed?, undone?, error?}]` (summaries and translations are left out of the Q&A history sent to the model)
 - `summaries`: `{sectionKey: markdown}` and `summarySources: {sectionKey: provider}`. Only AI summaries are cached; key-sentence summaries are recomputed.
 - `keypoints`: `{items: [{id, text, rects}], doneChunks, visible, source?: "extract"}` (划重点)
 - `card`: `{content: markdown, lang, createdAt}`
@@ -101,7 +101,7 @@ Storage is per browser and per site address. The GitHub Pages site and `localhos
 **Backup file** (`exportLibrary` / `importLibrary`): `{format: "focus-reader-library", version: 1, exportedAt, library, docs: {id: {state, pdf: base64, thumb: base64}}}`. Restoring merges by id: readings and folders already present are kept.
 
 localStorage holds:
-- small preferences: `fr-theme`, `fr-folder`, `fr-open`, `fr-side-w`, `fr-outline-w`, `fr-ruler`, `fr-tts`, `fr-notes-filter`
+- small preferences: `fr-theme`, `fr-folder`, `fr-open`, `fr-side-w`, `fr-outline-w`, `fr-ruler`, `fr-tts`, `fr-notes-filter`, `fr-lang` (answer language), `fr-ai-banner` (home "Set up AI" banner dismissed)
 - `fr-ai` (`{provider, apiKey, model}`): **the API key stays in this browser and is sent only to api.anthropic.com**
 
 ### Local routes (store.js `localApi`)
@@ -133,7 +133,7 @@ Nobody's Claude is shared. The active provider is resolved by `activeProvider()`
    - If `create()` fails, `markBuiltinBroken()` turns it off for the session, and summaries fall back to key sentences.
 4. **`none`**: `extract.js` key sentences for summaries and 划重点. Ask and paper cards are off, with a note pointing to settings.
 
-`capabilities(provider)` → `{claude, ask, card, aiSummary, aiKeypoints}` drives the reader: `refreshCaps()` runs at load and on the `fr-ai-changed` event.
+`capabilities(provider)` → `{claude, ask, card, aiSummary, aiKeypoints}` drives the reader: `refreshCaps()` runs at load and on the `fr-ai-changed` event, and also renames the Ask tab ("Ask Claude" / "Ask AI" / "Ask"). On the home page, the top-bar **AI pill** always shows the active provider and opens the settings; with no AI, a dismissible **Set up AI** banner appears above the library.
 
 Prompts are built in the browser:
 - summaries: `summaryPrompt` in `reader.js`
@@ -151,10 +151,10 @@ The system prompt is `systemPrompt(lang)` in `ai.js`. It's the only copy: the la
 - **Reader modules get a context object.** `ruler.js`, `tts.js` and `card.js` export `createX(ctx)` and are wired up near the bottom of `reader.js`. Build new reader features the same way.
 - **Page layers:** each pdf.js `.page` gets `.fr-marks` (highlights, `mix-blend-mode: multiply`) and `.fr-ui` (buttons, badges), redrawn by `drawPage(n)`. Modules add marks through hooks like `tts.marksFor(n, boxStyle)`.
 - **Text model:** `sections.js` → `doc = {lines, sections, pages}`. `findQuote(doc, quote, pageHint, nearPoint?)` matches ignoring spaces and hyphens.
-- **Language:** home and notes hub are in **English**; the reader UI is **Chinese** (阅读尺, 朗读, 卡片, AI 设置). The AI dialog takes `{lang}`. Claude's answer language is the per-document `state.lang`. Don't mix languages within one page. Switching the reader to English is in `ROADMAP.md`.
+- **Language:** the whole interface is **English**. Chinese is a feature, not the UI. **Answers: English / 中文** (localStorage `fr-lang`, default English) sets the language of summaries, answers and paper cards for every reading; `state.lang` mirrors it per document. **Translate** (selection menu or `T`) turns a passage into Chinese, or into English if it's Chinese, via Claude, else Chrome's on-device Translator API (`translateText` in `ai.js`). Key-sentence summaries label themselves in the answer language.
 - **Palette:** crimson / black / white / beige as CSS variables in `common.css` (`--accent*`, `--surface`, `--serif`). Use the variables; only the annotation colours are hard-coded.
 - **Keyboard (reader):**
-  - with a selection: H highlight, U underline, N note, A ask, R read aloud
+  - with a selection: H highlight, U underline, N note, A ask, T translate, R read aloud
   - without a selection: F ruler, Shift+F 1↔3 lines, ↑/↓ or k/j move the ruler; Esc stops read aloud
 - **Saving:** reader state saves 400 ms after a change, and immediately on `pagehide` / when the tab is hidden.
 

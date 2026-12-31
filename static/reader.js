@@ -5,7 +5,7 @@ import { createRuler } from "./ruler.js";
 import { createReadAloud } from "./tts.js";
 import { createPaperCard } from "./card.js";
 import { getFile } from "./store.js";
-import { activeProvider, builtinStatus, builtinSummarize, capabilities, isClaude, openAiSettings, PROVIDER_NAMES, streamChat } from "./ai.js";
+import { activeProvider, builtinStatus, builtinSummarize, capabilities, isClaude, openAiSettings, PROVIDER_NAMES, streamChat, translateText } from "./ai.js";
 import { extractiveSummary, keySentencesByPage } from "./extract.js";
 import * as pdfjsLib from "./lib/pdfjs/pdf.min.mjs";
 
@@ -18,7 +18,7 @@ const docId = new URLSearchParams(location.search).get("id") || "";
 const container = $("viewerContainer");
 const viewerEl = $("viewer");
 const COLORS = ["yellow", "green", "blue", "pink"];
-const COLOR_NAMES = { yellow: "黄", green: "绿", blue: "蓝", pink: "粉" };
+const COLOR_NAMES = { yellow: "Yellow", green: "Green", blue: "Blue", pink: "Pink" };
 
 let meta = null;          // library entry
 let state = null;         // { annotations, chat, summaries, scale, lang, ui }
@@ -35,14 +35,14 @@ $("backBtn").innerHTML = icon("back");
 $("outlineBtn").innerHTML = icon("list");
 $("zoomOut").innerHTML = icon("minus");
 $("zoomIn").innerHTML = icon("plus");
-$("exportBtn").innerHTML = `${icon("download")}<span>另存为</span>`;
-$("keyBtn").innerHTML = `${icon("marker")}<span>划重点</span>`;
+$("exportBtn").innerHTML = `${icon("download")}<span>Save as</span>`;
+$("keyBtn").innerHTML = `${icon("marker")}<span>Key points</span>`;
 $("sideBtn").innerHTML = `${icon("sparkle")}<span>Ask Claude</span>`;
 $("rulerBtn").innerHTML = icon("ruler");
 $("speakBtn").innerHTML = icon("speaker");
-$("tabCardBtn").innerHTML = `${icon("card")}卡片`;
+$("tabCardBtn").innerHTML = `${icon("card")}Card`;
 $("aiBtn").innerHTML = icon("gear");
-$("aiBtn").onclick = () => openAiSettings({ lang: "zh" });
+$("aiBtn").onclick = () => openAiSettings({ lang: "en" });
 $("sideClose").innerHTML = icon("x");
 $("quoteClear").innerHTML = icon("x");
 $("askSend").innerHTML = icon("send");
@@ -62,7 +62,7 @@ async function init() {
   state.annotations ||= [];
   state.chat ||= [];
   state.summaries ||= {};
-  state.lang ||= "zh";
+  state.lang = answerLang(); // one setting for every reading: English, or Chinese answers
   state.ui ||= { outline: innerWidth > 1100, side: innerWidth > 900, tab: "claude" };
   applyUi();
   renderLang();
@@ -75,7 +75,7 @@ async function init() {
   linkService.setViewer(viewer);
 
   const file = await getFile(docId);
-  if (!file) throw new Error("这篇文章的 PDF 不在这个浏览器里了");
+  if (!file) throw new Error("This reading's PDF is no longer stored in this browser");
   pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
   viewer.setDocument(pdf);
   linkService.setDocument(pdf);
@@ -119,16 +119,19 @@ async function refreshCaps() {
   off.hidden = caps.ask;
   $("composerRow").hidden = !caps.ask;
   if (!caps.ask) {
-    off.innerHTML = `<div>${caps.provider === "builtin" ? "这个浏览器的内置 AI 只能做总结，不能回答问题。" : "提问需要 Claude，或电脑版 Chrome 的内置 AI。"}<br>总结和划重点仍然可以用${caps.provider === "none" ? "（会自动挑出关键句）" : ""}。</div>
-      <button class="btn" data-ai-settings>${icon("sparkle")}<span>AI 设置</span></button>`;
+    off.innerHTML = `<div>${caps.provider === "builtin" ? "This browser's built-in AI can summarize but can't answer questions." : "Asking questions needs Claude, or the built-in AI in desktop Chrome."}<br>Summaries and key points still work${caps.provider === "none" ? " (they pick key sentences automatically)" : ""}.</div>
+      <button class="btn" data-ai-settings>${icon("sparkle")}<span>AI settings</span></button>`;
   }
-  $("aiBtn").title = `AI 设置 · 现在用的是：${PROVIDER_NAMES.zh[caps.provider]}`;
+  $("aiBtn").title = `AI settings · now using ${PROVIDER_NAMES.en[caps.provider]}`;
+  const askName = caps.claude ? "Ask Claude" : caps.provider === "builtin" ? "Ask AI" : "Ask";
+  $("sideBtn").innerHTML = `${icon("sparkle")}<span>${askName}</span>`;
+  $("tabClaudeBtn").innerHTML = `${icon("sparkle")}${askName}`;
   $("aiBtn").classList.toggle("warn", caps.provider === "none");
   renderChips();
   card.render();
 }
 addEventListener("fr-ai-changed", () => refreshCaps());
-document.addEventListener("click", (e) => { if (e.target.closest("[data-ai-settings]")) openAiSettings({ lang: "zh" }); });
+document.addEventListener("click", (e) => { if (e.target.closest("[data-ai-settings]")) openAiSettings({ lang: "en" }); });
 
 // Links from other pages: /read/<id>?tab=card opens the paper card, #ann=<id> jumps to a highlight (from the notes hub).
 function openFromUrl() {
@@ -172,7 +175,7 @@ function saveState() {
 function saveNow() {
   clearTimeout(saveTimer);
   saveTimer = null;
-  return api(`/api/docs/${docId}/state`, { method: "PUT", json: state }).catch((e) => toast("保存失败：" + e.message));
+  return api(`/api/docs/${docId}/state`, { method: "PUT", json: state }).catch((e) => toast("Couldn't save: " + e.message));
 }
 // leaving the page: write right away (IndexedDB finishes the write even as the page closes)
 addEventListener("pagehide", () => { if (saveTimer) saveNow(); });
@@ -276,10 +279,22 @@ $("sideClose").onclick = () => setUi({ side: false });
 for (const b of document.querySelectorAll(".tab-btn")) b.onclick = () => setUi({ tab: b.dataset.tab });
 $("tabClaudeBtn").innerHTML = `${icon("sparkle")}Ask Claude`;
 
-function renderLang() {
-  $("langBtn").textContent = state.lang === "zh" ? "中文回答" : "English";
+// Answer language is a reader-wide choice (localStorage "fr-lang"): English by default, Chinese as an option.
+// It sets the language of summaries, answers and paper cards; translation (T) is the other half of the Chinese feature.
+function answerLang() {
+  try { return localStorage.getItem("fr-lang") === "zh" ? "zh" : "en"; } catch { return "en"; }
 }
-$("langBtn").onclick = () => { state.lang = state.lang === "zh" ? "en" : "zh"; renderLang(); renderChips(); saveState(); };
+function renderLang() {
+  $("langBtn").textContent = state.lang === "zh" ? "Answers: 中文" : "Answers: English";
+}
+$("langBtn").onclick = () => {
+  state.lang = state.lang === "zh" ? "en" : "zh";
+  try { localStorage.setItem("fr-lang", state.lang); } catch {}
+  renderLang();
+  renderChips();
+  saveState();
+  toast(state.lang === "zh" ? "Summaries and answers will now be in Chinese (中文)" : "Summaries and answers will now be in English");
+};
 
 // ---------- zoom & paging ----------
 
@@ -341,7 +356,10 @@ function drawPage(n) {
   for (const s of doc?.sections || []) {
     if (!s.box || s.page !== n) continue;
     ui += `<div class="hd-box" data-sec="${s.key}" style="${boxStyle(pad(s.box, 0.006))}"></div>`;
-    ui += `<button class="hd-pill" data-sum="${s.key}" title="总结这一节" style="left:calc(${pct(s.box.x)} - 8px);top:${pct(s.box.y + s.box.h / 2)}">${icon("sparkle")}总结</button>`;
+    // just after the heading text, so it never covers the neighbouring column; icon only when the heading runs to the edge
+    const end = s.box.x + s.box.w;
+    const roomy = end < 0.82;
+    ui += `<button class="hd-pill after ${roomy ? "" : "icon"}" data-sum="${s.key}" title="Summarize this section" style="left:calc(${pct(Math.min(end, 0.95))} + 8px);top:${pct(s.box.y + s.box.h / 2)}">${icon("sparkle")}${roomy ? "Summary" : ""}</button>`;
   }
   l.marks.innerHTML = marks;
   l.ui.innerHTML = ui;
@@ -486,12 +504,12 @@ function deleteAnnotation(a) {
   redrawPages(a.rects.map((r) => r.p));
   renderAnnList();
   saveState();
-  toast("已删除标注");
+  toast("Annotation deleted");
 }
 
 function swatchRow(current, onPick) {
   return {
-    html: `<div class="swatches">${COLORS.map((c) => `<button class="sw c-${c} ${c === current ? "on" : ""}" data-c="${c}" title="${COLOR_NAMES[c]}色高亮"></button>`).join("")}</div>`,
+    html: `<div class="swatches">${COLORS.map((c) => `<button class="sw c-${c} ${c === current ? "on" : ""}" data-c="${c}" title="${COLOR_NAMES[c]} highlight"></button>`).join("")}</div>`,
     onMount: (el) => el.querySelectorAll(".sw").forEach((b) => {
       b.addEventListener("mousedown", (e) => e.preventDefault());
       b.addEventListener("click", () => { closeMenu(); onPick(b.dataset.c); });
@@ -502,13 +520,14 @@ function swatchRow(current, onPick) {
 function selectionMenu(x, y, sel) {
   showMenu(x, y, [
     swatchRow(null, (c) => addAnnotation(sel, "highlight", c)),
-    { icon: "highlight", label: "高亮", kbd: "H", onClick: () => addAnnotation(sel, "highlight", "yellow") },
-    { icon: "underline", label: "划线", kbd: "U", onClick: () => addAnnotation(sel, "underline", "blue") },
-    { icon: "note", label: "记笔记", kbd: "N", onClick: () => noteFromSelection(sel) },
-    { icon: "sparkle", label: "问 Claude", kbd: "A", onClick: () => askAbout(sel) },
-    { icon: "speaker", label: "朗读", kbd: "R", onClick: () => { getSelection().removeAllRanges(); tts.startFromSelection(sel); } },
+    { icon: "highlight", label: "Highlight", kbd: "H", onClick: () => addAnnotation(sel, "highlight", "yellow") },
+    { icon: "underline", label: "Underline", kbd: "U", onClick: () => addAnnotation(sel, "underline", "blue") },
+    { icon: "note", label: "Add note", kbd: "N", onClick: () => noteFromSelection(sel) },
+    { icon: "sparkle", label: "Ask about this", kbd: "A", onClick: () => askAbout(sel) },
+    { icon: "translate", label: "Translate to Chinese", kbd: "T", onClick: () => translateSelection(sel) },
+    { icon: "speaker", label: "Read aloud", kbd: "R", onClick: () => { getSelection().removeAllRanges(); tts.startFromSelection(sel); } },
     "hr",
-    { icon: "copy", label: "复制", kbd: "⌘C", onClick: () => navigator.clipboard.writeText(sel.text).then(() => toast("已复制")) },
+    { icon: "copy", label: "Copy", kbd: "⌘C", onClick: () => navigator.clipboard.writeText(sel.text).then(() => toast("Copied")) },
   ]);
 }
 
@@ -517,13 +536,14 @@ function annotationMenu(a, x, y) {
   showMenu(x, y, [
     swatchRow(a.color, (c) => updateAnnotation(a, { color: c })),
     a.type === "highlight"
-      ? { icon: "underline", label: "改为划线", onClick: () => updateAnnotation(a, { type: "underline" }) }
-      : { icon: "highlight", label: "改为高亮", onClick: () => updateAnnotation(a, { type: "highlight" }) },
-    { icon: "note", label: a.note ? "编辑笔记" : "添加笔记", onClick: () => openNoteEditor(a, r) },
-    { icon: "sparkle", label: "问 Claude", onClick: () => askAbout(null, a) },
-    { icon: "copy", label: "复制文字", onClick: () => navigator.clipboard.writeText(a.text).then(() => toast("已复制")) },
+      ? { icon: "underline", label: "Change to underline", onClick: () => updateAnnotation(a, { type: "underline" }) }
+      : { icon: "highlight", label: "Change to highlight", onClick: () => updateAnnotation(a, { type: "highlight" }) },
+    { icon: "note", label: a.note ? "Edit note" : "Add note", onClick: () => openNoteEditor(a, r) },
+    { icon: "sparkle", label: "Ask about this", onClick: () => askAbout(null, a) },
+    { icon: "translate", label: "Translate to Chinese", onClick: () => translateSelection({ text: a.text, rects: a.rects }, a) },
+    { icon: "copy", label: "Copy text", onClick: () => navigator.clipboard.writeText(a.text).then(() => toast("Copied")) },
     "hr",
-    { icon: "trash", label: "删除标注", danger: true, onClick: () => deleteAnnotation(a) },
+    { icon: "trash", label: "Delete annotation", danger: true, onClick: () => deleteAnnotation(a) },
   ]);
 }
 
@@ -546,7 +566,7 @@ container.addEventListener("contextmenu", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.("input, textarea")) return;
   const key = e.key.toLowerCase();
-  if (!"hunar".includes(key) || key.length !== 1) return;
+  if (!"hunart".includes(key) || key.length !== 1) return;
   const sel = readSelection();
   if (!sel) return;
   e.preventDefault();
@@ -555,6 +575,7 @@ document.addEventListener("keydown", (e) => {
   if (key === "n") noteFromSelection(sel);
   if (key === "a") askAbout(sel);
   if (key === "r") { getSelection().removeAllRanges(); tts.startFromSelection(sel); }
+  if (key === "t") translateSelection(sel);
 });
 
 // ---------- notes ----------
@@ -570,8 +591,8 @@ function openNoteEditor(a, anchor, isNew = false) {
   const pop = document.createElement("div");
   pop.className = "note-pop";
   pop.innerHTML = `<div class="q">${esc(a.text)}</div>
-    <textarea placeholder="写下你的想法…（⌘ + Enter 保存）">${esc(a.note || "")}</textarea>
-    <div class="actions"><button class="btn ghost" data-x>取消</button><button class="btn primary" data-ok>保存</button></div>`;
+    <textarea placeholder="Write your thoughts… (⌘ + Enter to save)">${esc(a.note || "")}</textarea>
+    <div class="actions"><button class="btn ghost" data-x>Cancel</button><button class="btn primary" data-ok>Save</button></div>`;
   document.body.appendChild(pop);
   const left = Math.min(Math.max(8, (anchor?.left ?? innerWidth / 2) - 20), innerWidth - 316);
   let top = (anchor?.bottom ?? innerHeight / 3) + 8;
@@ -608,21 +629,21 @@ function deleteAnnotationQuiet(a) {
 function renderAnnList() {
   const list = $("annList");
   const anns = [...state.annotations].sort((a, b) => a.rects[0].p - b.rects[0].p || a.rects[0].y - b.rects[0].y);
-  $("tabNotesBtn").innerHTML = `${icon("note")}标注 ${anns.length ? `<span class="badge">${anns.length}</span>` : ""}`;
+  $("tabNotesBtn").innerHTML = `${icon("note")}Notes ${anns.length ? `<span class="badge">${anns.length}</span>` : ""}`;
   if (!anns.length) {
-    list.innerHTML = `<div class="chat-empty"><h4>还没有标注</h4>选中文字后点右键：<br>高亮、划线、记笔记、问 Claude。<br><br>快捷键：选中后按 <b>H</b> 高亮 · <b>U</b> 划线 · <b>N</b> 笔记 · <b>A</b> 问 Claude</div>`;
+    list.innerHTML = `<div class="chat-empty"><h4>No annotations yet</h4>Select text and right-click to highlight, underline, add a note, ask or translate.<br><br>Shortcuts after selecting: <b>H</b> highlight · <b>U</b> underline · <b>N</b> note · <b>A</b> ask · <b>T</b> translate · <b>R</b> read aloud</div>`;
     return;
   }
   let lastPage = 0;
   list.innerHTML = anns.map((a) => {
     const p = a.rects[0].p;
-    const head = p !== lastPage ? `<div class="ann-page">第 ${p} 页</div>` : "";
+    const head = p !== lastPage ? `<div class="ann-page">Page ${p}</div>` : "";
     lastPage = p;
     return `${head}<div class="ann c-${a.color} ${a.type}" data-id="${a.id}">
-      <div class="meta">${a.by === "claude" ? "Claude 注释" : a.type === "underline" ? "划线" : a.note ? "笔记" : "高亮"}</div>
+      <div class="meta">${a.by === "claude" ? "Claude's note" : a.type === "underline" ? "Underline" : a.note ? "Note" : "Highlight"}</div>
       <div class="txt">${esc(a.text)}</div>
       ${a.note ? `<div class="nt">${esc(a.note)}</div>` : ""}
-      <button class="del" title="删除">${icon("trash")}</button>
+      <button class="del" title="Delete">${icon("trash")}</button>
     </div>`;
   }).join("");
   list.querySelectorAll(".ann").forEach((el) => {
@@ -652,13 +673,13 @@ function jumpTo(page, y = 0, flashAnn = null) {
 function renderOutline() {
   const list = $("outlineList");
   if (!doc.sections.length) {
-    list.innerHTML = `<div class="muted pad">没有找到文字内容（可能是扫描版 PDF）。</div>`;
+    list.innerHTML = `<div class="muted pad">No text found (this may be a scanned PDF).</div>`;
     return;
   }
   list.innerHTML = doc.sections.map((s) => `
     <div class="sec ${state.summaries[s.key] ? "done" : ""}" data-key="${esc(s.key)}">
       <div class="t">${esc(s.title)}<div class="p">p.${s.page}</div></div>
-      <button class="sum" title="总结这一节">${icon("sparkle")}</button>
+      <button class="sum" title="Summarize this section">${icon("sparkle")}</button>
     </div>`).join("");
   list.querySelectorAll(".sec").forEach((el) => {
     const s = doc.sections.find((x) => x.key === el.dataset.key);
@@ -767,7 +788,7 @@ async function summarize(s) {
     } catch (e) {
       // the browser's model didn't run: fall back to key sentences rather than leaving an error
       msg.source = "extract";
-      msg.content = `*（浏览器内置 AI 没能运行，改用自动挑选的关键句）*\n\n${extractiveSummary(sectionText(doc, s), state.lang)}`;
+      msg.content = `*(The browser's built-in AI couldn't run, so these are automatically picked key sentences.)*\n\n${extractiveSummary(sectionText(doc, s), state.lang)}`;
     }
     msg.pending = false;
     busy = false;
@@ -800,14 +821,42 @@ function renderQuote() {
 $("quoteClear").onclick = () => { quote = null; renderQuote(); };
 
 function renderChips() {
-  const zh = state.lang === "zh";
   let chips = quote
-    ? (zh ? ["解释这个概念", "举个生活中的例子", "用一句话说清楚", "它在这里为什么重要"] : ["Explain this concept", "Give an everyday example", "Say it in one sentence", "Why does it matter here"])
-    : (zh ? ["高亮这一节的重要概念", "总结全文", "这篇文章的核心论点是什么"] : ["Highlight key concepts in this section", "Summarize the whole paper", "What is the core argument"]);
+    ? ["Explain this concept", "Give an everyday example", "Say it in one sentence", "Why does it matter here"]
+    : ["Highlight key concepts in this section", "Summarize the whole paper", "What is the core argument"];
   if (!caps.claude) chips = chips.slice(quote ? 0 : 1); // only Claude can write highlights into the PDF
   if (!caps.ask) chips = [];
-  $("chips").innerHTML = chips.map((c) => `<button class="chip">${esc(c)}</button>`).join("");
-  $("chips").querySelectorAll(".chip").forEach((b) => (b.onclick = () => send(b.textContent)));
+  const all = [...chips.map((c) => ({ label: c })), ...(quote ? [{ label: "Translate to Chinese", translate: true }] : [])];
+  $("chips").innerHTML = all.map((c, i) => `<button class="chip ${c.translate ? "zh" : ""}" data-i="${i}">${esc(c.label)}</button>`).join("");
+  $("chips").querySelectorAll(".chip").forEach((b) => (b.onclick = () => {
+    const c = all[Number(b.dataset.i)];
+    if (c.translate) { const q = quote; quote = null; renderQuote(); translateSelection({ text: q.text, rects: [{ p: q.page }] }, findAnn(q.annId)); }
+    else send(c.label);
+  }));
+}
+
+// Translate a passage (Chinese ↔ English) into the chat. Claude when available, else the browser's own translator.
+async function translateSelection(sel, existing = null) {
+  if (!sel?.text || busy) return;
+  const toZh = !/[\u3400-\u9fff]/.test(sel.text);
+  getSelection().removeAllRanges();
+  setUi({ side: true, tab: "claude" });
+  const user = { id: newId(), role: "user", kind: "translate", content: toZh ? "Translate to Chinese" : "Translate to English",
+    quote: { text: sel.text, annId: existing?.id || null, page: sel.rects?.[0]?.p } };
+  const reply = { id: newId(), role: "assistant", kind: "translate", content: "", pending: true };
+  state.chat.push(user, reply);
+  renderChat();
+  busy = true;
+  try {
+    reply.content = await translateText(sel.text, toZh ? "zh" : "en", { onText: (t) => { reply.content = t; renderMsg(reply); } });
+  } catch (e) {
+    reply.error = true;
+    reply.content = e.message;
+  }
+  reply.pending = false;
+  busy = false;
+  renderMsg(reply);
+  saveState();
 }
 
 function contextFor(q) {
@@ -883,7 +932,7 @@ async function send(text) {
 
 // Earlier turns go in short form; the newest question carries its full context.
 function historyForApi(latest) {
-  const turns = state.chat.filter((m) => !m.error && m.content && m.kind !== "summary" && m !== latest).slice(-8);
+  const turns = state.chat.filter((m) => !m.error && m.content && m.kind !== "summary" && m.kind !== "translate" && m !== latest).slice(-8);
   const msgs = turns.map((m) => ({ role: m.role, content: m.role === "user" ? (m.withDoc ? m.prompt : m.quote ? `About the passage "${m.quote.text.slice(0, 300)}": ${m.content}` : m.content) : m.content }));
   msgs.push({ role: "user", content: latest.prompt });
   // the paper's full text is sent with the first free question; keep it if that question scrolled out
@@ -961,17 +1010,17 @@ function undoClaudeAnnotations(msg) {
 }
 
 function addedCardHtml(m) {
-  if (m.undone) return `<div class="ann-card muted">已撤销这些高亮</div>`;
-  if (m.missed === -1) return `<div class="ann-card muted">高亮数据格式有误，没能加到文中，可以再问一次。</div>`;
+  if (m.undone) return `<div class="ann-card muted">These highlights were removed</div>`;
+  if (m.missed === -1) return `<div class="ann-card muted">The highlights came back in the wrong format and weren't added. Try asking again.</div>`;
   const anns = (m.added || []).map(findAnn).filter(Boolean);
   if (!anns.length && !m.missed) return "";
   const items = anns.map((a) => `<button class="ann-card-item" data-goto="${a.id}">
       <span class="dot c-${a.color}"></span><span class="qt">${esc(a.text)}</span><small>p.${a.rects[0].p}</small></button>`).join("");
   return `<div class="ann-card">
-    <div class="ann-card-head">${icon("highlight")}<span>在文中添加了 ${anns.length} 条高亮和注释</span>
-      ${anns.length ? `<button class="undo" data-undo="${m.id}">撤销</button>` : ""}</div>
+    <div class="ann-card-head">${icon("highlight")}<span>Added ${anns.length} highlight${anns.length === 1 ? "" : "s"} with notes</span>
+      ${anns.length ? `<button class="undo" data-undo="${m.id}">Undo</button>` : ""}</div>
     ${items}
-    ${m.missed ? `<div class="miss">有 ${m.missed} 条没在原文里找到，已跳过</div>` : ""}
+    ${m.missed ? `<div class="miss">${m.missed} couldn't be found in the text and were skipped</div>` : ""}
   </div>`;
 }
 
@@ -987,10 +1036,10 @@ function msgHtml(m) {
   const cut = m.pending ? m.content.indexOf("```annotations") : -1;
   const shown = cut >= 0 ? m.content.slice(0, cut) : m.content;
   const body = m.pending && !shown
-    ? `<div class="md thinking typing">${m.kind === "summary" ? "正在读这一节" : cut >= 0 ? "正在文中标注" : "思考中"}</div>`
-    : `<div class="md ${m.pending && cut < 0 ? "typing" : ""}">${md(shown)}</div>${cut >= 0 ? `<div class="md thinking typing">正在文中标注</div>` : ""}`;
+    ? `<div class="md thinking typing">${m.kind === "summary" ? "Reading this section" : m.kind === "translate" ? "Translating" : cut >= 0 ? "Marking the text" : "Thinking"}</div>`
+    : `<div class="md ${m.pending && cut < 0 ? "typing" : ""}">${md(shown)}</div>${cut >= 0 ? `<div class="md thinking typing">Marking the text</div>` : ""}`;
   if (m.kind === "summary") {
-    const tag = m.source === "extract" ? "关键句" : m.source === "builtin" ? "内置 AI" : "";
+    const tag = m.source === "extract" ? "Key sentences" : m.source === "builtin" ? "Built-in AI" : "";
     return `<div class="sum-head" data-jump="${esc(m.key)}">${icon("sparkle")}<span>${esc(m.title)}</span>${tag ? `<em class="src-tag">${tag}</em>` : ""}<small>p.${m.page} ↗</small></div>${body}`;
   }
   return body + addedCardHtml(m);
@@ -1011,10 +1060,11 @@ const msgClass = (m) => `msg ${m.role} ${m.kind || ""} ${m.error ? "error" : ""}
 function renderChat() {
   const chat = $("chat");
   if (!state.chat.length) {
-    chat.innerHTML = `<div class="chat-empty"><h4>有不懂的地方，直接问</h4>
-      <ol><li>选中文字 → 右键 → <b>问 Claude</b>（或按 <b>A</b>）</li>
-      <li>点击章节标题或左边的 <b>✦</b>，得到这一节的速读总结</li>
-      <li>也可以直接在下面输入问题</li></ol></div>`;
+    chat.innerHTML = `<div class="chat-empty"><h4>Stuck on something? Ask.</h4>
+      <ol><li>Select text → right-click → <b>Ask about this</b> (or press <b>A</b>)</li>
+      <li>Click a section heading or the <b>✦</b> on the left for a quick summary</li>
+      <li>Or type a question below</li></ol>
+      <p class="hint-zh">Prefer Chinese? Switch <b>Answers</b> to 中文 above, or select text and press <b>T</b> to translate it.</p></div>`;
     renderChips();
     return;
   }
@@ -1126,7 +1176,7 @@ function runExtractKeyPoints() {
   redrawAll();
   renderKeyBtn();
   saveState();
-  toast(`已自动挑出 ${kp.items.length} 句重点（未使用 AI；有 Claude 时会更准）`, 4000);
+  toast(`Marked ${kp.items.length} key sentences automatically (no AI; Claude would pick more precisely)`, 4000);
 }
 
 async function runKeyPoints(restart = false) {
@@ -1169,20 +1219,20 @@ async function runKeyPoints(restart = false) {
   const { errors, lastError } = keyRun;
   keyRun = null;
   renderKeyBtn();
-  if (errors) toast(`有 ${errors} 部分没划完（${lastError.slice(0, 60)}）。再点「划重点」可以继续。`, 6000);
-  else toast(`已划出 ${kp.items.length} 句重点`);
+  if (errors) toast(`${errors} part${errors === 1 ? "" : "s"} couldn't be finished (${lastError.slice(0, 60)}). Click "Key points" again to continue.`, 6000);
+  else toast(`Marked ${kp.items.length} key sentences`);
 }
 
 function renderKeyBtn() {
   const b = $("keyBtn");
   const kp = state?.keypoints;
   if (keyRun) {
-    b.innerHTML = `${icon("marker")}<span>划重点中 ${keyRun.done}/${keyRun.total}</span>`;
+    b.innerHTML = `${icon("marker")}<span>Marking ${keyRun.done}/${keyRun.total}</span>`;
     b.classList.add("active", "working");
     return;
   }
   b.classList.remove("working");
-  b.innerHTML = `${icon("marker")}<span>划重点</span>`;
+  b.innerHTML = `${icon("marker")}<span>Key points</span>`;
   b.classList.toggle("active", !!kp?.visible && kp.items.length > 0);
 }
 
@@ -1194,21 +1244,21 @@ function setKeysVisible(v) {
 }
 
 $("keyBtn").onclick = () => {
-  if (!doc) { toast("还在读取文档，稍等一下"); return; }
-  if (keyRun) { toast("正在划重点，可以先继续读，划好的会陆续出现"); return; }
+  if (!doc) { toast("Still loading the document…"); return; }
+  if (keyRun) { toast("Marking key points: keep reading, they'll appear as they're found"); return; }
   const kp = state.keypoints;
   if (!kp) { runKeyPoints(); return; }
   const incomplete = keyChunks().some((c) => !kp.doneChunks.includes(c.key));
   const r = $("keyBtn").getBoundingClientRect();
   showMenu(r.left, r.bottom + 6, [
-    { heading: true, label: `已划出 ${kp.items.length} 句重点${incomplete ? "（还没划完）" : ""}` },
+    { heading: true, label: `${kp.items.length} key sentences marked${incomplete ? " (not finished)" : ""}` },
     kp.visible
-      ? { icon: "eyeOff", label: "隐藏重点", onClick: () => setKeysVisible(false) }
-      : { icon: "eye", label: "显示重点", onClick: () => setKeysVisible(true) },
-    ...(incomplete ? [{ icon: "marker", label: "继续划完剩下的部分", onClick: () => runKeyPoints() }] : []),
-    { icon: "sparkle", label: "重新划重点", onClick: () => runKeyPoints(true) },
+      ? { icon: "eyeOff", label: "Hide key points", onClick: () => setKeysVisible(false) }
+      : { icon: "eye", label: "Show key points", onClick: () => setKeysVisible(true) },
+    ...(incomplete ? [{ icon: "marker", label: "Finish the rest", onClick: () => runKeyPoints() }] : []),
+    { icon: "sparkle", label: "Mark again from scratch", onClick: () => runKeyPoints(true) },
     "hr",
-    { icon: "trash", label: "清除所有重点", danger: true, onClick: () => { state.keypoints = null; redrawAll(); renderKeyBtn(); saveState(); } },
+    { icon: "trash", label: "Clear all key points", danger: true, onClick: () => { state.keypoints = null; redrawAll(); renderKeyBtn(); saveState(); } },
   ]);
 };
 
@@ -1231,13 +1281,13 @@ function keyToAnnotation(k, color, extra = {}) {
 
 function keyPointMenu(k, x, y) {
   showMenu(x, y, [
-    { heading: true, label: state.keypoints?.source === "extract" ? "自动挑出的重点" : "Claude 划的重点" },
-    { icon: "sparkle", label: "问 Claude", onClick: () => askAbout(null, keyToAnnotation(k, "blue", { asked: true })) },
-    { icon: "note", label: "记笔记", onClick: () => { const a = keyToAnnotation(k, "yellow"); openNoteEditor(a, annRect(a)); } },
-    { icon: "highlight", label: "转为我的高亮", onClick: () => keyToAnnotation(k, "yellow") },
-    { icon: "copy", label: "复制", onClick: () => navigator.clipboard.writeText(k.text).then(() => toast("已复制")) },
+    { heading: true, label: state.keypoints?.source === "extract" ? "Picked automatically" : "Marked by Claude" },
+    { icon: "sparkle", label: "Ask about this", onClick: () => askAbout(null, keyToAnnotation(k, "blue", { asked: true })) },
+    { icon: "note", label: "Add note", onClick: () => { const a = keyToAnnotation(k, "yellow"); openNoteEditor(a, annRect(a)); } },
+    { icon: "highlight", label: "Make it my highlight", onClick: () => keyToAnnotation(k, "yellow") },
+    { icon: "copy", label: "Copy", onClick: () => navigator.clipboard.writeText(k.text).then(() => toast("Copied")) },
     "hr",
-    { icon: "x", label: "不是重点，移除", onClick: () => removeKeyPoint(k) },
+    { icon: "x", label: "Not key, remove", onClick: () => removeKeyPoint(k) },
   ]);
 }
 
@@ -1245,7 +1295,7 @@ function keyPointMenu(k, x, y) {
 
 $("exportBtn").onclick = async () => {
   if (!pdf) return;
-  if (!state.annotations.length && !state.keypoints?.visible) { toast("还没有标注，先高亮或记点笔记吧"); return; }
+  if (!state.annotations.length && !state.keypoints?.visible) { toast("No annotations yet: highlight something or add a note first"); return; }
   const btn = $("exportBtn");
   btn.disabled = true;
   try {
@@ -1254,12 +1304,12 @@ $("exportBtn").onclick = async () => {
       ? state.keypoints.items.map((k) => ({ type: "highlight", color: "key", rects: k.rects, note: "", createdAt: Date.now() }))
       : [];
     const out = await buildAnnotatedPdf(pdf, bytes, [...keys, ...state.annotations]);
-    const result = await saveBytes(out, `${meta.title}（标注版）.pdf`);
-    if (result === "saved") toast("已保存");
-    if (result === "downloaded") toast("已保存到「下载」文件夹");
+    const result = await saveBytes(out, `${meta.title} (annotated).pdf`);
+    if (result === "saved") toast("Saved");
+    if (result === "downloaded") toast("Saved to your Downloads folder");
   } catch (e) {
     console.error(e);
-    toast("导出失败：" + e.message);
+    toast("Couldn't save the PDF: " + e.message);
   } finally {
     btn.disabled = false;
   }
@@ -1291,5 +1341,5 @@ const card = createPaperCard({
 
 init().catch((e) => {
   console.error(e);
-  $("loading").textContent = "打开失败：" + e.message;
+  $("loading").textContent = "Couldn't open: " + e.message;
 });

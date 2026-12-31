@@ -339,3 +339,9 @@ body.resizing #viewerContainer { pointer-events: none; }
 .ask-off .btn { height: 30px; font-size: 12.5px; }
 #aiBtn.warn { color: var(--muted); }
 .src-tag { font-style: normal; font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 4px; background: var(--bg); color: var(--muted); flex: none; }
+
+.chat-empty .hint-zh { margin: 12px 0 0; font-size: 12.5px; }
+.chip.zh { border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+
+.hd-pill.after { transform: translate(0, -50%); }
+.hd-pill.icon { width: 22px; padding: 0; justify-content: center; }

@@ -2,6 +2,14 @@
 
 Newest first. Each entry: what changed, which files, and anything the next person must know.
 
+## 2026-12-31 — English reader, Chinese as a feature, AI setting on the home page
+
+- **Reader is fully English** (`reader.html`, `reader.js`, `card.js`, `tts.js`, `sections.js`): toolbar, menus, tabs (Ask / Notes / Card), notes list, toasts, empty states, section names ("Opening / Abstract", "Page N").
+- **Chinese is a feature:** **Answers: English / 中文** (global, localStorage `fr-lang`, default English) sets the language of summaries, answers and paper cards; **Translate to Chinese** in the selection menu, on annotations and as a quote chip (shortcut `T`) translates via Claude, else Chrome's Translator API (`translateText` in `ai.js`). Suggested questions are always English.
+- **AI setting on the home page** (`index.html`, `home.js`, `home.css`): an AI pill in the top bar always shows the active AI ("AI: Claude Code", "Set up AI") and opens the settings; with no AI, a dismissible "Get AI summaries and answers" banner. The reader's Ask tab is named after the provider (Ask Claude / Ask AI / Ask).
+- Section "Summary" buttons now sit after the heading text, so they no longer cover the neighbouring column; icon-only when a heading runs to the page edge.
+- e2e tests: English UI check, AI pill and banner, answer-language switch, translation.
+
 ## 2026-12-30 — Browser-only Focus Reader (no accounts, no server needed)
 
 The app now runs entirely in the browser, so anyone can use it from a public GitHub Pages link with no sign-up, and nobody uses or pays for anyone else's AI.

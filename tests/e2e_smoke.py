@@ -82,6 +82,8 @@ async def run():
         await page.goto(B + "/")
         await page.wait_for_selector(".folder-item.lib")
         check(await page.locator("#authForm").count() == 0, "no sign-in: the library opens straight away")
+        await page.wait_for_function("document.getElementById('aiPill').innerText.includes('Claude Code')")
+        check(True, "the top bar shows which AI is in use (Claude Code here)")
 
         # a folder, then upload into it
         await page.click("#newFolder")
@@ -123,6 +125,9 @@ async def run():
         await open_reader(page)
         text = await summary_of_first_section(page)
         check("READER_FAKE_CLAUDE" in text, "section summary comes from Claude Code on this computer")
+        ui = await page.evaluate("[...document.querySelectorAll('.rbar, .side-tabs, .panel-head, .composer')].map(e => e.innerText).join(' ')")
+        cjk = [c for c in ui if '\u4e00' <= c <= '\u9fff' and c not in "中文"]
+        check(not cjk and "Key points" in ui and "Answers: English" in ui, "reader interface is in English (answers default to English)")
         check(await page.is_visible("#askInput"), "Ask is available with Claude")
         await page.fill("#askInput", "What is state capacity?")
         await page.keyboard.press("Enter")
@@ -138,6 +143,19 @@ async def run():
         await page.keyboard.press("h")
         await page.wait_for_timeout(300)
         check(await page.locator(".mk-highlight").count() > 0, "H highlights the selection")
+
+        await page.evaluate("document.activeElement.blur()")
+        await page.evaluate("""() => {
+          const sp = [...document.querySelectorAll('.page[data-page-number="1"] .textLayer span')].filter(s => !s.children.length && s.textContent.trim().length > 3);
+          const r = document.createRange(); r.setStart(sp[8].firstChild, 0); r.setEnd(sp[9].firstChild, sp[9].firstChild.length);
+          getSelection().removeAllRanges(); getSelection().addRange(r);
+        }""")
+        await page.keyboard.press("t")
+        await page.wait_for_function("[...document.querySelectorAll('.msg.translate.assistant')].some(m => m.innerText.includes('READER_FAKE_CLAUDE') && !m.querySelector('.typing'))", timeout=20000)
+        check(True, "T translates the selection to Chinese with Claude")
+        await page.click("#langBtn")
+        check(await page.inner_text("#langBtn") == "Answers: 中文", "answer language switches to Chinese")
+        await page.click("#langBtn")
 
         await page.mouse.move(700, 480)
         await page.keyboard.press("f")
@@ -183,6 +201,8 @@ async def run():
         await p2.goto(S + "/index.html")
         await p2.wait_for_selector(".folder-item.lib")
         check(await p2.locator(".card").count() == 0, "a new browser starts with an empty library (nothing shared)")
+        await p2.wait_for_function("document.getElementById('aiPill').innerText.includes('Set up AI')")
+        check(await p2.is_visible("#aiBanner"), "with no AI, the home page shows a Set up AI button and banner")
         await p2.set_input_files("#restoreInput", backup)
         await p2.wait_for_selector(".card", timeout=20000)
         check(True, "restore from the backup file")
@@ -192,13 +212,13 @@ async def run():
         await open_reader(p2)
         check(await p2.locator(".mk-highlight").count() > 0, "restored highlights show in the reader")
         text = await summary_of_first_section(p2, nth=3)  # a section with no summary saved in the backup
-        check("关键句" in text and "READER_FAKE_CLAUDE" not in text, "without any AI the summary is key sentences")
+        check("Key sentences" in text and "READER_FAKE_CLAUDE" not in text, "without any AI the summary is key sentences")
         check(not await p2.is_visible("#askInput") and await p2.is_visible("#askOff"), "Ask is replaced by a note pointing to AI settings")
         await p2.click("#keyBtn")
         await p2.wait_for_function("document.querySelectorAll('.mk-key').length > 0", timeout=10000)
         check(True, "划重点 without AI marks key sentences")
         await p2.click("#tabCardBtn")
-        check("需要 Claude" in await p2.inner_text("#cardBody") or await p2.locator(".card-foot").count() == 1, "paper card explains it needs Claude (or shows the restored card)")
+        check("needs Claude" in await p2.inner_text("#cardBody") or await p2.locator(".card-foot").count() == 1, "paper card explains it needs Claude (or shows the restored card)")
         await p2.screenshot(path=f"{SHOTS}/no-ai.png")
 
         # own API key (Anthropic mocked)
@@ -245,7 +265,7 @@ async def run():
         await p3.wait_for_selector(".card", timeout=20000)
         await open_reader(p3)
         text = await summary_of_first_section(p3)
-        check("Built-in summary" in text and "内置 AI" in text, "with Chrome's built-in AI the summary comes from the browser model")
+        check("Built-in summary" in text and "Built-in AI" in text, "with Chrome's built-in AI the summary comes from the browser model")
         await p3.fill("#askInput", "Explain this")
         await p3.keyboard.press("Enter")
         await p3.wait_for_function("[...document.querySelectorAll('.msg.assistant:not(.summary)')].some(m => m.innerText.includes('Built-in answer'))", timeout=10000)

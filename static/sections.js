@@ -50,7 +50,7 @@ export async function extractDocument(pdf) {
 
   // Text before the first heading (title, abstract…) gets its own entry.
   if (sections.length && sections[0].start > 6) {
-    sections.unshift({ title: "开头 / 摘要", page: 1, start: 0, box: null });
+    sections.unshift({ title: "Opening / Abstract", page: 1, start: 0, box: null });
   }
   sections.forEach((s, i) => {
     s.end = i + 1 < sections.length ? sections[i + 1].start : lines.length;
@@ -276,7 +276,7 @@ function sectionsFromPages(pdf, lines) {
   const out = [];
   for (let n = 1; n <= pdf.numPages; n++) {
     const first = lines.find((l) => l.page === n);
-    if (first) out.push({ title: `第 ${n} 页`, page: n, start: first.index, box: null });
+    if (first) out.push({ title: `Page ${n}`, page: n, start: first.index, box: null });
   }
   return out;
 }

@@ -219,6 +219,33 @@ async function streamApi(messages, lang, onText, maxTokens) {
   return text;
 }
 
+// ---------- translation (the Chinese feature, with answer language) ----------
+
+/** Translate text into "zh" or "en". Claude when available; otherwise Chrome's on-device Translator API. */
+export async function translateText(text, target, { onText = () => {} } = {}) {
+  const p = await activeProvider();
+  const name = target === "zh" ? "Simplified Chinese" : "English";
+  if (isClaude(p)) {
+    return streamChat([{ role: "user", content: `Translate the passage below into ${name}. Give the translation first. Then, only if it has technical terms, add a short list of them as "**term** — translation" (at most 4). No other commentary.
+
+<document>
+${text}
+</document>` }], { lang: target, onText, provider: p, maxTokens: 1500 });
+  }
+  if ("Translator" in self) {
+    const opts = { sourceLanguage: target === "zh" ? "en" : "zh", targetLanguage: target };
+    try {
+      if ((await self.Translator.availability(opts)) !== "unavailable") {
+        const tr = await self.Translator.create({ ...opts, monitor: downloadMonitor(onText) });
+        const out = await tr.translate(text);
+        tr.destroy?.();
+        return `${out}\n\n*(Translated by the browser's built-in translator)*`;
+      }
+    } catch { /* fall through to the message below */ }
+  }
+  throw new Error("Translation needs Claude (your API key, or Claude Code on your computer) or the built-in translator in desktop Chrome. Open AI settings to set one up.");
+}
+
 // ---------- the browser's own model ----------
 
 function promptOptions(lang) {

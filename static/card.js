@@ -14,7 +14,7 @@ export function createPaperCard(ctx) {
   let running = false;
 
   function prompt() {
-    const lang = ctx.state().lang === "en" ? "en" : "zh";
+    const lang = ctx.state().lang === "zh" ? "zh" : "en";
     const h = HEADINGS[lang];
     return `I'm reading "${ctx.meta().title}". Write a one-page "paper card" I can review in two minutes before class or while writing.
 This card is the exception to the usual length rule: up to about 400 words.
@@ -62,39 +62,39 @@ Always write page references as (p. N). Don't invent facts that aren't in the te
     if (running) {
       el.innerHTML = streaming
         ? `<div class="md typing">${linkPages(ctx.md(streaming))}</div>`
-        : `<div class="card-wait thinking typing">正在通读全文，生成论文卡片</div>`;
+        : `<div class="card-wait thinking typing">Reading the whole paper to write the card</div>`;
       return;
     }
     if (!card?.content && !ctx.canGenerate()) {
       el.innerHTML = `<div class="card-empty">
-        <h4>论文卡片</h4>
-        <p>论文卡片要让 AI 通读全文，需要 Claude：你自己的 Claude API key，或者在自己电脑上用启动器打开 Focus Reader（会用你电脑上的 Claude Code）。</p>
-        <p class="muted">没有 Claude 时，章节总结和划重点仍然可以用。</p>
-        <button class="btn" data-ai-settings>${ctx.icon("sparkle")}<span>AI 设置</span></button>
+        <h4>Paper card</h4>
+        <p>A paper card needs Claude to read the whole paper: your own Claude API key, or Focus Reader started with the launcher on your own computer (it uses your Claude Code).</p>
+        <p class="muted">Without Claude, section summaries and key points still work.</p>
+        <button class="btn" data-ai-settings>${ctx.icon("sparkle")}<span>AI settings</span></button>
       </div>`;
       return;
     }
     if (!card?.content) {
       el.innerHTML = `<div class="card-empty">
-        <h4>论文卡片</h4>
-        <p>让 Claude 通读全文，生成一页速览：研究问题、核心论点、方法、关键证据（带页码）、局限，以及写作时可以怎么用它。</p>
-        <p class="muted">生成一次就会保存，下次打开直接看。</p>
-        <button class="btn primary" data-gen>${ctx.icon("card")}<span>生成论文卡片</span></button>
+        <h4>Paper card</h4>
+        <p>Claude reads the whole paper and writes a one-page brief: research question, argument, method, key evidence (with page numbers), limits, and how you could use it in your writing.</p>
+        <p class="muted">It's made once and saved, so next time it's already here.</p>
+        <button class="btn primary" data-gen>${ctx.icon("card")}<span>Make paper card</span></button>
       </div>`;
       return;
     }
     el.innerHTML = `<div class="md">${linkPages(ctx.md(card.content))}</div>
       <div class="card-foot">
-        <span class="muted">${new Date(card.createdAt).toLocaleDateString()} · ${card.lang === "en" ? "English" : "中文"}</span>
+        <span class="muted">${new Date(card.createdAt).toLocaleDateString()} · ${card.lang === "zh" ? "中文" : "English"}</span>
         <span class="spacer"></span>
-        <button class="btn ghost" data-copy>${ctx.icon("copy")}<span>复制</span></button>
-        ${ctx.canGenerate() ? `<button class="btn ghost" data-gen>${ctx.icon("refresh")}<span>重新生成</span></button>` : ""}
+        <button class="btn ghost" data-copy>${ctx.icon("copy")}<span>Copy</span></button>
+        ${ctx.canGenerate() ? `<button class="btn ghost" data-gen>${ctx.icon("refresh")}<span>Make again</span></button>` : ""}
       </div>`;
   }
 
   async function generate() {
     if (running || !ctx.canGenerate()) return;
-    if (!ctx.doc()) { ctx.toast("还在读取文档，稍等一下"); return; }
+    if (!ctx.doc()) { ctx.toast("Still loading the document…"); return; }
     running = true;
     render();
     let text = "";
@@ -105,7 +105,7 @@ Always write page references as (p. N). Don't invent facts that aren't in the te
       ctx.saveState();
       ctx.api(`/api/docs/${ctx.docId}`, { method: "PATCH", json: { hasCard: true } }).catch(() => {});
     } catch (e) {
-      ctx.toast("生成失败：" + e.message, 5000);
+      ctx.toast("Couldn't make the card: " + e.message, 5000);
     } finally {
       running = false;
       render();
@@ -115,7 +115,7 @@ Always write page references as (p. N). Don't invent facts that aren't in the te
   ctx.el.addEventListener("click", (e) => {
     if (e.target.closest("[data-gen]")) { generate(); return; }
     if (e.target.closest("[data-copy]")) {
-      navigator.clipboard.writeText(`# ${ctx.meta().title}\n\n${ctx.state().card.content}`).then(() => ctx.toast("已复制（Markdown）"));
+      navigator.clipboard.writeText(`# ${ctx.meta().title}\n\n${ctx.state().card.content}`).then(() => ctx.toast("Copied as Markdown"));
       return;
     }
     const p = e.target.closest("[data-page]");

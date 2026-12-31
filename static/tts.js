@@ -105,7 +105,7 @@ export function createReadAloud(ctx) {
   function speak() {
     synth.cancel();
     const s = sentences[i];
-    if (!s) { stop(); ctx.toast("读完了"); return; }
+    if (!s) { stop(); ctx.toast("Finished reading"); return; }
     const u = new SpeechSynthesisUtterance(s.text);
     const v = pickVoice();
     if (v) u.voice = v;
@@ -114,7 +114,7 @@ export function createReadAloud(ctx) {
     u.onend = () => { if (current === u && active && !paused) { i++; speak(); } };
     u.onerror = (e) => {
       if (current !== u || e.error === "interrupted" || e.error === "canceled") return;
-      ctx.toast("朗读出错：" + e.error);
+      ctx.toast("Read-aloud error: " + e.error);
       stop();
     };
     current = u;
@@ -144,10 +144,10 @@ export function createReadAloud(ctx) {
   }
 
   function start(list, from = 0) {
-    if (!synth) { ctx.toast("这个浏览器不支持朗读"); return; }
+    if (!synth) { ctx.toast("This browser can't read aloud"); return; }
     sentences = list;
     i = from;
-    if (!sentences.length) { ctx.toast("这里没有可以朗读的文字"); return; }
+    if (!sentences.length) { ctx.toast("There's no text to read here"); return; }
     active = true;
     paused = false;
     ctx.el.hidden = false;
@@ -159,7 +159,7 @@ export function createReadAloud(ctx) {
   /** Read from the ruler line, or from the reading position, to the end of the paper (reference lists skipped). */
   function startFromPosition() {
     const doc = ctx.doc();
-    if (!doc) { ctx.toast("还在读取文档，稍等一下"); return; }
+    if (!doc) { ctx.toast("Still loading the document…"); return; }
     lang = docLang();
     const from = ctx.ruler.on && ctx.ruler.line != null ? ctx.ruler.line : (ctx.lineAtReadingPosition()?.index ?? 0);
     // begin a few lines earlier so the first sentence is read from its start, not from the middle of a line

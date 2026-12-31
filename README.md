@@ -21,14 +21,14 @@ There are no accounts. Your PDFs, highlights, notes and folders are saved **in t
 
 ### Claude and AI
 
-Summaries and the other AI features use **your own** AI. Nothing is shared, and nobody pays for anyone else. Choose in **Claude & AI settings** (⋯ menu in the library, or the ⚙ in the reader's side panel):
+Summaries and the other AI features use **your own** AI. Nothing is shared, and nobody pays for anyone else. Choose with the **AI button at the top of the library** (or the ⚙ in the reader's side panel):
 
 | Option | What you get | Cost |
 |---|---|---|
-| **Claude Code on your computer** | Everything: summaries, Ask Claude, 划重点 (key points), paper cards. Only when you run Focus Reader on your own computer (below). | Included in your Claude plan |
+| **Claude Code on your computer** | Everything: summaries, Ask, key points, translation, paper cards. Only when you run Focus Reader on your own computer (below). | Included in your Claude plan |
 | **Your own Claude API key** | Everything. Create a key at console.anthropic.com → API keys. The key is saved only in your browser and sent only to Anthropic. | You pay Anthropic per use (a summary is usually a few cents) |
 | **Built-in AI in Chrome / Edge** | Summaries and short questions, answered by the browser's own model on your computer (desktop Chrome/Edge, recent version, strong computer, English answers). | Free |
-| **No AI** | Summaries and 划重点 still work: they pick the key sentences automatically. Ask and paper cards are off. | Free |
+| **No AI** | Summaries and key points still work: they pick the key sentences automatically. Ask and paper cards are off. | Free |
 
 "Automatic" uses the best one available.
 
@@ -51,16 +51,17 @@ The local launcher only listens on your own computer and refuses requests from o
 - **Link local folders:** link **several** folders at once (pick them one by one, or drag a few in from Finder). Focus Reader reads only the **names** of those folders and their subfolders and builds the same structure here. It never reads or uploads any files. Linked folders appear under "Linked from computer". Linking the same folder again only adds new subfolders, and "Update from computer" in a folder's menu updates just that one.
 - **Notes & highlights:** every highlight and note from all your papers on one page. Search, filter by folder, colour or type, and click any item to jump back to it.
 
-**Reader** (the reader's buttons are labelled in Chinese; the English meaning is in brackets)
+**Reader**
 - **Section summaries:** click a section heading in the PDF, or the ✦ next to it or in the outline on the left.
-- **Annotations:** select text, then right-click. Shortcuts after selecting: `H` highlight, `U` underline, `N` note, `A` ask, `R` read aloud.
-- **Focus ruler** (阅读尺): press `F` or use the toolbar button. Only the line you're reading stays bright; the rest dims. `↑` `↓` move it line by line; `Shift+F` switches between 1 and 3 lines.
-- **Read aloud** (朗读): the 🔊 toolbar button reads sentence by sentence from where you are, marking the sentence being read. Change the speed or voice; `Esc` stops.
-- **Paper card** (卡片, "card"): this side-panel tab has Claude read the whole paper and write a one-page brief: research question, argument, method, key evidence with page numbers, limits, and how to use it.
-- **Key sentences** (划重点, "mark key points"): marks the sentences a close reading depends on (picked by Claude, or automatically without AI). Show, hide or clear them from the same button.
-- **AI settings** (⚙ in the side panel): choose where answers come from.
+- **Annotations:** select text, then right-click. Shortcuts after selecting: `H` highlight, `U` underline, `N` note, `A` ask, `T` translate, `R` read aloud.
+- **Focus ruler:** press `F` or use the toolbar button. Only the line you're reading stays bright; the rest dims. `↑` `↓` move it line by line; `Shift+F` switches between 1 and 3 lines.
+- **Read aloud:** the 🔊 toolbar button reads sentence by sentence from where you are, marking the sentence being read. Change the speed or voice; `Esc` stops.
+- **Paper card:** the Card tab in the side panel has Claude read the whole paper and write a one-page brief: research question, argument, method, key evidence with page numbers, limits, and how to use it.
+- **Key points:** marks the sentences a close reading depends on (picked by Claude, or automatically without AI). Show, hide or clear them from the same button.
+- **AI settings** (⚙ in the side panel, or the AI button at the top of the library): choose where answers come from.
+- **Chinese:** switch **Answers: English / 中文** in the side panel to get summaries, answers and paper cards in Chinese, and select text and press `T` (or right-click → Translate to Chinese) to translate a passage. Translation uses Claude, or Chrome's free built-in translator.
 - **Click an existing annotation** to change its colour, add a note or delete it.
-- **Save as** (另存为): writes your highlights and notes into a new PDF (shown as normal annotations in Acrobat or Preview). The original file is unchanged.
+- **Save as:** writes your highlights and notes into a new PDF (shown as normal annotations in Acrobat or Preview). The original file is unchanged.
 
 ### Coming from the older version
 

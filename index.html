@@ -19,6 +19,7 @@
       <input id="searchInput" type="search" placeholder="Search readings" autocomplete="off" />
     </label>
     <div class="top-actions">
+      <button class="ai-pill" id="aiPill" title="Claude & AI settings"></button>
       <button class="btn ghost icon-only" id="themeBtn"></button>
       <button class="btn primary" id="uploadBtn"></button>
       <button class="btn ghost icon-only" id="menuBtn" title="Settings, backup and restore"></button>
@@ -31,6 +32,7 @@
   <div class="layout">
     <aside class="folders" id="folders" aria-label="Folders"></aside>
     <main class="content" id="content">
+      <div class="ai-banner" id="aiBanner" hidden></div>
       <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
       <div class="content-head">
         <h1 id="folderTitle">All readings</h1>

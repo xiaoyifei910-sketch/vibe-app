@@ -3,7 +3,7 @@ import {
   promptText, relTime, showMenu, toast,
 } from "./common.js";
 import { exportLibrary, importLibrary, storageEstimate, thumbUrl } from "./store.js";
-import { openAiSettings } from "./ai.js";
+import { activeProvider, openAiSettings } from "./ai.js";
 import * as pdfjsLib from "./lib/pdfjs/pdf.min.mjs";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("./lib/pdfjs/pdf.worker.min.mjs", import.meta.url).href;
@@ -54,6 +54,40 @@ function render() {
   renderFolders();
   renderMain();
 }
+
+// ---------- AI status: always visible in the top bar, plus a one-time nudge when no AI is set up ----------
+
+const AI_LABELS = {
+  "claude-code": ["Claude Code", "Using Claude Code on this computer"],
+  "claude-api": ["Claude", "Using your Claude API key"],
+  builtin: ["Built-in AI", "Using the browser's built-in AI"],
+  none: ["Set up AI", "No AI yet: summaries pick key sentences. Click to add Claude or use Chrome's built-in AI"],
+};
+
+async function renderAi() {
+  const p = await activeProvider();
+  const [label, title] = AI_LABELS[p];
+  const pill = $("aiPill");
+  pill.className = `ai-pill ${p === "none" ? "off" : "on"}`;
+  pill.innerHTML = `${icon("sparkle")}<span>${p === "none" ? label : `AI: ${label}`}</span>`;
+  pill.title = title;
+  let dismissed = false;
+  try { dismissed = localStorage.getItem("fr-ai-banner") === "dismissed"; } catch {}
+  const banner = $("aiBanner");
+  banner.hidden = p !== "none" || dismissed;
+  if (!banner.hidden) {
+    banner.innerHTML = `${icon("sparkle")}
+      <div class="ai-banner-text"><b>Get AI summaries and answers.</b>
+        Focus Reader works without AI (summaries pick key sentences), but with your own Claude, or the built-in AI in desktop Chrome, you get real summaries, can ask questions and make paper cards.</div>
+      <button class="btn primary" data-ai-open>Set up AI</button>
+      <button class="btn ghost" data-ai-dismiss>Not now</button>`;
+    banner.querySelector("[data-ai-open]").onclick = () => openAiSettings();
+    banner.querySelector("[data-ai-dismiss]").onclick = () => { try { localStorage.setItem("fr-ai-banner", "dismissed"); } catch {} banner.hidden = true; };
+  }
+}
+$("aiPill").onclick = () => openAiSettings();
+addEventListener("fr-ai-changed", renderAi);
+renderAi();
 
 // ---------- settings menu: AI, backup, restore ----------
 // There are no accounts: the library lives in this browser. Backups are how people move or keep it.
