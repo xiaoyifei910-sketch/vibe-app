@@ -1,58 +1,61 @@
 # vibe-app
 Vibe-coding app by Ella
 
+**English** | [中文](README.zh-CN.md)
+
 ## Focus Reader
 
-帮你专注读论文的 PDF 阅读器：原样显示 PDF，点章节标题出速读总结，选中文字可以高亮 / 划线 / 记笔记 / 问 Claude。
-现在支持账号登录（每个人只看到自己的书架）、多层文件夹、从电脑导入文件夹结构、跨文章的笔记总览、阅读尺、朗读和论文卡片。
+A PDF reader that helps you stay focused while reading papers. PDFs are shown exactly as they are. Click a section heading for a quick summary, or select text to highlight, underline, take a note or ask Claude.
+It also has accounts (each person sees only their own library), nested folders, folder structures imported from your computer, a notes overview across all your papers, a focus ruler, read aloud and paper cards.
 
-> 给接手的 agent / 开发者：先读 [AGENTS.md](AGENTS.md)（架构、数据结构、约定、测试），改动记在 [CHANGELOG.md](CHANGELOG.md)，计划在 [ROADMAP.md](ROADMAP.md)。
+> For the next agent or developer: start with [AGENTS.md](AGENTS.md) (architecture, data model, conventions, tests). Log changes in [CHANGELOG.md](CHANGELOG.md); plans are in [ROADMAP.md](ROADMAP.md).
 
-### 启动
+### Getting started
 
-双击 `启动阅读器.command`（第一次可能要在「系统设置 → 隐私与安全性」里允许），或在终端里：
+Double-click `启动阅读器.command` ("start reader"). The first time, macOS may ask you to allow it in System Settings → Privacy & Security. Or run it from a terminal:
 
 ```bash
 python3.14 server.py
 ```
 
-浏览器会自动打开 http://localhost:5178 。关掉终端窗口即停止。
+Your browser opens http://localhost:5178 automatically. Close the terminal window to stop it.
 
-第一次打开要先**创建账号**。第一个账号会自动接管之前已有的全部文章、标注和对话。
+The first time you open it, **create an account**. The first account automatically takes over any papers, highlights and chats that were already in Focus Reader.
 
-#### 让别人也能用
+#### Letting other people use it
 
-默认只有这台电脑能打开。要让同一网络里的其他人注册、登录：
+By default only this computer can open it. To let other people on the same network sign up and sign in:
 
 ```bash
 READER_HOST=0.0.0.0 python3.14 server.py
 ```
 
-然后把 `http://<这台电脑的 IP>:5178` 发给他们。注意：他们用 Claude 功能时，用的是这台电脑上登录的 Claude。`READER_ALLOW_SIGNUP=0` 可以关闭注册。
+Then send them `http://<this computer's IP>:5178`. Note that when they use Claude features, they're using the Claude account signed in on this computer. Set `READER_ALLOW_SIGNUP=0` to turn off new sign-ups.
 
-### Claude 功能
+### Claude features
 
-总结和问答通过你电脑上的 Claude Code（`claude` 命令）完成，不需要 API key。
-如果侧栏提示登录失败，在终端运行 `claude`，输入 `/login` 登录一次即可。
+Summaries and Q&A run through Claude Code (the `claude` command) on your computer, so no API key is needed.
+If the side panel says sign-in failed, run `claude` in a terminal and type `/login` once.
 
-可选环境变量：`CLAUDE_MODEL`（默认 `opus`）、`READER_PORT`（默认 5178）。
+Optional environment variables: `CLAUDE_MODEL` (default `opus`), `READER_PORT` (default 5178).
 
-### 用法
+### How to use it
 
-**书架（英文界面）**
-- **Folders**：文件夹可以多层嵌套；拖动文章或文件夹到另一个文件夹即可移动；⋯ 菜单里可以重命名、新建子文件夹、移动、删除。
-- **Link local folders**：可以一次链接**多个**文件夹（逐个选择，或从 Finder 一次拖进来几个），只读取它们和子文件夹的**名字**，在网站里建出同样的结构；不会读取或上传任何文件。链接过的文件夹在侧栏「Linked from computer」里；再次链接同一个文件夹只会补上新增的子文件夹，文件夹菜单里的「Update from computer」也可以单独更新。之后可以随意改名，再把需要的 PDF 上传进去。
-- **Notes & highlights**：所有文章的高亮和笔记集中在一页，可以搜索、按文件夹 / 颜色 / 类型筛选，点一条直接跳回原文。
+**Library**
+- **Folders:** folders can be nested. Drag a paper or a folder onto another folder to move it. The ⋯ menu has rename, new subfolder, move and delete.
+- **Link local folders:** link **several** folders at once (pick them one by one, or drag a few in from Finder). Focus Reader reads only the **names** of those folders and their subfolders and builds the same structure here. It never reads or uploads any files. Linked folders appear under "Linked from computer" in the sidebar. Linking the same folder again only adds new subfolders, and "Update from computer" in a folder's menu updates just that one. Rename folders however you like, then upload the PDFs you need.
+- **Notes & highlights:** every highlight and note from all your papers on one page. Search, filter by folder, colour or type, and click any item to jump back to it in the paper.
 
-**阅读器**
-- **章节总结**：点 PDF 里的章节标题，或标题旁 / 左侧目录里的 ✦。
-- **标注**：选中文字 → 右键。快捷键：选中后按 `H` 高亮、`U` 划线、`N` 笔记、`A` 问 Claude、`R` 朗读。
-- **阅读尺**：按 `F`（或工具栏按钮），只亮出正在读的那一行，其余变暗；`↑` `↓` 逐行移动，`Shift+F` 切换 1 行 / 3 行。
-- **朗读**：工具栏 🔊 从当前位置开始一句一句读，正在读的句子会标出来；可以调语速、换声音，`Esc` 停止。
-- **卡片**：侧栏「卡片」让 Claude 通读全文，生成一页速览（研究问题、论点、方法、关键证据带页码、局限、怎么用）。
-- **点已有标注**：改颜色、加笔记、删除。
-- **另存为**：把高亮和笔记写进一份新 PDF（Acrobat / 预览里显示为普通批注），原文件不变。
+**Reader** (the reader's buttons are labelled in Chinese; the English meaning is in brackets)
+- **Section summaries:** click a section heading in the PDF, or the ✦ next to it or in the outline on the left.
+- **Annotations:** select text, then right-click. Shortcuts after selecting: `H` highlight, `U` underline, `N` note, `A` ask Claude, `R` read aloud.
+- **Focus ruler** (阅读尺): press `F` or use the toolbar button. Only the line you're reading stays bright; the rest dims. `↑` `↓` move it line by line; `Shift+F` switches between 1 and 3 lines.
+- **Read aloud** (朗读): the 🔊 toolbar button reads sentence by sentence from where you are, marking the sentence being read. Change the speed or voice; `Esc` stops.
+- **Paper card** (卡片, "card"): this side-panel tab has Claude read the whole paper and write a one-page brief: research question, argument, method, key evidence with page numbers, limits, and how to use it.
+- **Key sentences** (划重点, "mark key points"): Claude marks the sentences a close reading depends on; show, hide or clear them from the same button.
+- **Click an existing annotation** to change its colour, add a note or delete it.
+- **Save as** (另存为): writes your highlights and notes into a new PDF (shown as normal annotations in Acrobat or Preview). The original file is unchanged.
 
-### 数据
+### Data
 
-所有账号、PDF、标注、对话都保存在 `data/` 文件夹里（每个账号在 `data/users/<id>/`）。备份这个文件夹即可。
+All accounts, PDFs, annotations and chats are stored in the `data/` folder (each account in `data/users/<id>/`). Back up that folder to back up everything. It's excluded from git, so it never goes to GitHub.

@@ -61,6 +61,7 @@ static/
   tts.js                 read-aloud module (speechSynthesis)
   card.js                paper-card module
 tests/                   test_api.py, e2e_smoke.py, fixtures/
+README.md, README.zh-CN.md   user guide in English / Chinese; keep both in sync when features change
 data/                    user data (never commit or ship this)
 ```
 

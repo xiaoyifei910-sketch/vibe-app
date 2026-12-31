@@ -2,6 +2,11 @@
 
 Newest first. Each entry: what changed, which files, and anything the next person must know.
 
+## 2026-12-30 — English README
+
+- `README.md` is now the English user guide (what GitHub shows on the repo page); the Chinese guide moved to `README.zh-CN.md`. Each links to the other at the top. Both keep the repo's "vibe-app" header.
+- Both guides now describe 划重点 (key sentences), which wasn't documented before.
+
 ## 2026-12-30 — Renamed to Focus Reader everywhere
 
 - The project folder is now `focus-reader/`; the backup is `focus-reader-backup-2026-12-30/`.
