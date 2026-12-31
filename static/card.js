@@ -2,7 +2,7 @@
 // Generated once by Claude from the full text, saved in state.card, shown in the side panel's 卡片 tab.
 // Page references written as "(p. 12)" become links that jump to that page.
 //
-// ctx (from reader.js): { el, doc(), state(), meta(), docId, saveState(), streamClaude(messages, onText),
+// ctx (from reader.js): { el, doc(), state(), meta(), docId, canGenerate(), saveState(), streamClaude(messages, onText),
 //                         wholeDocText(limit), md(text), jumpTo(page), icon(name), toast(msg), api }
 
 const HEADINGS = {
@@ -65,6 +65,15 @@ Always write page references as (p. N). Don't invent facts that aren't in the te
         : `<div class="card-wait thinking typing">正在通读全文，生成论文卡片</div>`;
       return;
     }
+    if (!card?.content && !ctx.canGenerate()) {
+      el.innerHTML = `<div class="card-empty">
+        <h4>论文卡片</h4>
+        <p>论文卡片要让 AI 通读全文，需要 Claude：你自己的 Claude API key，或者在自己电脑上用启动器打开 Focus Reader（会用你电脑上的 Claude Code）。</p>
+        <p class="muted">没有 Claude 时，章节总结和划重点仍然可以用。</p>
+        <button class="btn" data-ai-settings>${ctx.icon("sparkle")}<span>AI 设置</span></button>
+      </div>`;
+      return;
+    }
     if (!card?.content) {
       el.innerHTML = `<div class="card-empty">
         <h4>论文卡片</h4>
@@ -79,12 +88,12 @@ Always write page references as (p. N). Don't invent facts that aren't in the te
         <span class="muted">${new Date(card.createdAt).toLocaleDateString()} · ${card.lang === "en" ? "English" : "中文"}</span>
         <span class="spacer"></span>
         <button class="btn ghost" data-copy>${ctx.icon("copy")}<span>复制</span></button>
-        <button class="btn ghost" data-gen>${ctx.icon("refresh")}<span>重新生成</span></button>
+        ${ctx.canGenerate() ? `<button class="btn ghost" data-gen>${ctx.icon("refresh")}<span>重新生成</span></button>` : ""}
       </div>`;
   }
 
   async function generate() {
-    if (running) return;
+    if (running || !ctx.canGenerate()) return;
     if (!ctx.doc()) { ctx.toast("还在读取文档，稍等一下"); return; }
     running = true;
     render();

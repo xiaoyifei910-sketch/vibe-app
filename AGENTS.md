@@ -4,165 +4,181 @@ Read this first if you're an agent (or a person) picking up this project. It cov
 
 ## What this is
 
-Focus Reader is a PDF reader built for focused, low-friction reading of academic papers (the owner is a policy student). The PDF is shown as-is (pdf.js), and on top of it the app offers:
+Focus Reader is a PDF reader for focused, low-friction reading of academic papers (the owner is a policy student). **It runs entirely in the browser.** There's no backend, no accounts and no shared data: each visitor's library lives in their own browser's storage. The owner doesn't run a service or pay for anyone's usage. The same files are:
 
-- section summaries, Q&A and highlights written by Claude
-- the user's own highlights, underlines and notes
-- 划重点 (Claude marks the sentences a close reading depends on)
+- **published as a static site on GitHub Pages**, where anyone can use it, and
+- **run locally** with `启动阅读器.command` / `server.py`. That tiny launcher serves the files and lets the app use the **visitor's own Claude Code** login on their own computer.
+
+Features:
+- PDF shown as-is (pdf.js), with section summaries, Q&A, highlights written by Claude, and the user's own highlights, underlines and notes
+- 划重点 (marks the sentences a close reading depends on)
 - export to an annotated PDF
-- **focus ruler**, **read aloud** and **paper card** (added 2026-12-30)
-- a library with nested folders, folder-name import from the user's computer, accounts, and a cross-library **notes hub** (added 2026-12-30)
+- focus ruler, read aloud, paper cards
+- nested folders and folder-name import from the computer
+- notes hub
+- backup and restore
 
-There is no build step and no framework: Flask serves plain HTML/CSS and ES modules. The vendored libraries live in `static/lib/` (pdf.js, pdf-lib, marked, DOMPurify).
+There's no build step and no framework: plain HTML/CSS and ES modules. The vendored libraries live in `static/lib/` (pdf.js, pdf-lib, marked, DOMPurify).
 
 ## Run it
 
 ```bash
-python3 server.py                                    # http://localhost:5178, opens the browser
-READER_FAKE_CLAUDE=1 READER_DATA=/tmp/frdata python3 server.py   # dev: canned Claude replies, throwaway data
+python3 server.py                          # local launcher: http://localhost:5178, uses this computer's Claude Code if present
+READER_FAKE_CLAUDE=1 python3 server.py     # dev: canned Claude Code replies
+python3 -m http.server 8000                # exactly what GitHub Pages does: static files, no Claude Code
 ```
 
-The owner starts it by double-clicking `启动阅读器.command`, which uses `/usr/local/bin/python3.14` and installs Flask if it's missing. Flask (plus Werkzeug, which comes with it) is the only Python dependency.
+ES modules and the pdf.js worker need http(s). Opening `index.html` as a `file://` page won't work.
 
-| env var | default | meaning |
+| env var (launcher) | default | meaning |
 |---|---|---|
-| `READER_PORT` | 5178 | port |
-| `READER_HOST` | 127.0.0.1 | `0.0.0.0` lets other computers on the network reach it |
-| `READER_DATA` | `./data` | data folder |
-| `READER_ALLOW_SIGNUP` | 1 | `0` = only the first account can be created |
-| `READER_SECRET` | `data/secret.key` | cookie-signing key (generated on first run) |
+| `READER_PORT` | 5178 | port (the launcher only listens on 127.0.0.1) |
 | `READER_FAKE_CLAUDE` | — | `1` = canned streaming replies, no CLI needed |
 | `READER_NO_BROWSER` | — | `1` = don't open a browser tab |
 | `CLAUDE_BIN`, `CLAUDE_MODEL` | `claude`, `opus` | Claude Code CLI binary and model |
 
-## Tests (run both before you hand off)
+## Tests (run all three before you hand off)
 
 ```bash
-python3 tests/test_api.py        # Flask test client: auth, isolation, migration, folders, import, notes, Claude gate
-python3 tests/e2e_smoke.py       # Playwright: sign-up → upload → import → highlight → ruler → read aloud → card → notes hub
+python3 tests/test_server.py   # launcher: serves only the app, refuses other hosts/origins/non-JSON, passes the system prompt to the CLI
+python3 tests/test_store.py    # browser storage, in a real browser: folders, linking/merge rules, delete rules, notes, backup/restore
+python3 tests/e2e_smoke.py     # full flow on the launcher AND on a static host, with every AI provider (Claude Code, API key, built-in, none)
 ```
 
-Both use a temp data folder and fake Claude replies; they never touch `./data`. The e2e test needs `pip install playwright && python -m playwright install chromium`. `tests/fixtures/industrial_policy.pdf` is a small two-column paper with real headings; use it to test reader features.
+`test_store.py` and `e2e_smoke.py` need `pip install playwright && python -m playwright install chromium`. Everything runs locally: the Anthropic API and Chrome's built-in AI are mocked, and speech is stubbed. `tests/fixtures/industrial_policy.pdf` is a small two-column paper with real headings; use it to test reader features.
 
 ## File map
 
 ```
-server.py                Flask app: accounts, per-user storage, library/folders/docs API, notes API, Claude proxy
-启动阅读器.command         macOS double-click launcher
+index.html, reader.html, notes.html   the three pages (repo root, so GitHub Pages serves them; all paths relative)
 static/
-  common.js / .css       shared: icons, api() (401 → /login), menus, modals, toasts, theme, folder-tree helpers, palette
-  login.html/.js/.css    sign in / create account
-  index.html, home.js/.css   library: folder tree, breadcrumbs, folder tiles, upload, link local folder, search
-  notes.html, notes.js/.css  notes hub: all highlights/notes, filters, deep links into the reader
-  reader.html, reader.js/.css  the reader (pdf.js viewer + our layers, outline, chat, annotations, 划重点, export)
-  sections.js            text extraction, section detection, findQuote() (quote → rectangles on the page)
-  export.js              writes annotations into a new PDF with pdf-lib
-  ruler.js               focus ruler module
-  tts.js                 read-aloud module (speechSynthesis)
-  card.js                paper-card module
-tests/                   test_api.py, e2e_smoke.py, fixtures/
-README.md, README.zh-CN.md   user guide in English / Chinese; keep both in sync when features change
-data/                    user data (never commit or ship this)
+  store.js          browser storage (IndexedDB) + localApi(): the "/api/..." routes the old server had, answered locally; backup/restore
+  ai.js             AI providers (Claude Code bridge / Claude API key / built-in browser AI / none), system prompt, settings dialog
+  extract.js        "no AI" key-sentence summaries and 划重点
+  common.js / .css  shared: icons, api() → store.js, menus, modals, toasts, theme, folder-tree helpers, palette, AI dialog styles
+  home.js / .css    library: folder tree, breadcrumbs, tiles, upload, link local folders, search, settings menu (AI, backup, restore)
+  notes.js / .css   notes hub
+  reader.js / .css  the reader (pdf.js viewer + our layers, outline, chat, annotations, 划重点, export)
+  sections.js       text extraction, section detection, findQuote() (quote → rectangles on the page)
+  export.js         writes annotations into a new PDF with pdf-lib
+  ruler.js, tts.js, card.js   focus ruler, read aloud, paper card (reader modules)
+server.py           local launcher: serves the files + POST /api/claude → Claude Code CLI. No accounts, no storage.
+启动阅读器.command    macOS double-click launcher for server.py
+tools/convert_old_data.py   turns the old server version's data/ folder into a backup file to restore
+tests/              test_server.py, test_store.py, e2e_smoke.py, fixtures/
+README.md, README.zh-CN.md  user guide in English / Chinese; keep both in sync when features change
+.nojekyll           tells GitHub Pages to serve files as they are
 ```
 
-## Data model
+## Data model (browser storage)
 
-Everything is JSON on disk, written atomically (`write_json` = tmp + `os.replace`) under one global `threading.Lock`.
+IndexedDB database `focus-reader` (version 1), one object store per kind:
 
 ```
-data/users.json                    [{id, email, name, createdAt, pw}]   pw = werkzeug scrypt hash
-data/secret.key                    signs the session cookie
-data/users/<uid>/library.json      {folders: [...], docs: [...]}
-data/users/<uid>/docs/<docId>/     original.pdf, thumb.png, state.json
+meta    "library" → {folders: [...], docs: [...]}
+files   docId → Blob (original PDF)
+thumbs  docId → Blob (PNG cover)
+states  docId → state object
 ```
 
-**Folder:** `{id, name, parentId|null, createdAt, source?: "local", localName?, linkedFrom?, linkedAt?}`. Folders form a tree through `parentId`. Folders from before nesting have no `parentId`; `load_library()` sets it to `null`. Folders made by "Link local folders" have `source: "local"` and `localName` (the folder's name on the computer, kept when the user renames it on the site). The root of each linked folder also has `linkedFrom` (its local name) and `linkedAt`. Top-level linked roots appear in their own sidebar group, "Linked from computer". Nesting is capped at 8 levels and an import at 1000 folders.
+Storage is per browser and per site address. The GitHub Pages site and `localhost:5178` are separate libraries. Backup/restore moves a library between them. `requestPersistence()` asks the browser not to evict the data. Library writes go through a queue (`withLibrary`) so quick edits can't overwrite each other.
+
+**Folder:** `{id, name, parentId|null, createdAt, source?: "local", localName?, linkedFrom?, linkedAt?}`. Folders form a tree through `parentId`.
+- Folders made by "Link local folders" have `source: "local"` and `localName` (the name on the computer, kept even when the user renames the folder).
+- The root of each linked folder also has `linkedFrom` and `linkedAt`. Top-level linked roots get their own sidebar group, "Linked from computer".
+- Nesting is capped at 8 levels, and one import at 1000 folders.
 
 **Doc:** `{id, title, fileName, folderId|null, addedAt, lastOpenedAt, pageCount, lastPage, hasThumb, hasCard?}`.
 
-**state.json (per doc):**
+**State (per doc):**
 - `annotations`: `[{id, type: "highlight"|"underline", color: yellow|green|blue|pink, text, rects: [{p, x, y, w, h}], note, createdAt, by?: "claude", asked?: true}]`. Rect coordinates are **fractions of the page (0–1, top-left origin)**, so they survive zoom.
-- `chat`: `[{id, role, content, kind?: "summary", key?, quote?, prompt?, withDoc?, added?, missed?, undone?, error?}]`
-- `summaries`: `{sectionKey: markdown}`
-- `keypoints`: `{items: [{id, text, rects}], doneChunks: ["1-4", ...], visible}` (划重点)
-- `card`: `{content: markdown, lang, createdAt}` (paper card)
+- `chat`: `[{id, role, content, kind?: "summary", key?, source?, quote?, prompt?, withDoc?, added?, missed?, undone?, error?}]`
+- `summaries`: `{sectionKey: markdown}` and `summarySources: {sectionKey: provider}`. Only AI summaries are cached; key-sentence summaries are recomputed.
+- `keypoints`: `{items: [{id, text, rects}], doneChunks, visible, source?: "extract"}` (划重点)
+- `card`: `{content: markdown, lang, createdAt}`
 - `lang` (`"zh"` | `"en"`, the answer language), `ui` (`{outline, side, tab}`), `scale`
 
-The browser keeps small preferences in localStorage: `fr-theme`, `fr-folder`, `fr-open` (expanded tree nodes), `fr-side-w`, `fr-outline-w`, `fr-ruler` (`{on, lines}`), `fr-tts` (`{rate, voices}`) and `fr-notes-filter`.
+**Backup file** (`exportLibrary` / `importLibrary`): `{format: "focus-reader-library", version: 1, exportedAt, library, docs: {id: {state, pdf: base64, thumb: base64}}}`. Restoring merges by id: readings and folders already present are kept.
 
-### Migration rule
+localStorage holds:
+- small preferences: `fr-theme`, `fr-folder`, `fr-open`, `fr-side-w`, `fr-outline-w`, `fr-ruler`, `fr-tts`, `fr-notes-filter`
+- `fr-ai` (`{provider, apiKey, model}`): **the API key stays in this browser and is sent only to api.anthropic.com**
 
-Before accounts existed, data sat at `data/library.json` and `data/docs/`. **The first account created adopts that data**: `adopt_legacy_data()` moves it with `os.replace` and doesn't copy it. `/api/auth/status` reports `legacyLibrary: true` until then, and the sign-up page says so. Any future change to the data layout needs the same kind of lazy, non-destructive migration, plus a test in `test_api.py`.
+### Local routes (store.js `localApi`)
 
-## API
-
-All `/api/*` routes need a session except `/api/auth/*`. They return 401 JSON when signed out, and pages redirect to `/login?next=…`.
+The pages call `api(path, opts)` exactly as they did when there was a server:
 
 | route | notes |
 |---|---|
-| `GET /api/auth/status` | `{user, signupAllowed, firstAccount, legacyLibrary}` |
-| `POST /api/auth/signup` / `login` / `logout` | JSON `{email, password, name}`; email lower-cased; password ≥ 8 |
-| `GET /api/library` | `{folders, docs}` for the signed-in user |
+| `GET /api/library` | `{folders, docs}` |
 | `POST /api/folders` | `{name, parentId}` |
-| `POST /api/folders/import` | `{trees: [{name, children}], parentId}` (or legacy `tree`) → `{roots, merged, created}`; **names only**. A tree whose name matches an existing `linkedFrom` at the same level is **merged** (only missing subfolders are added, matched by `localName`). `mergeInto: <folderId>` updates that linked folder from one fresh scan. |
+| `POST /api/folders/import` | `{trees, parentId}` (or `tree`) → `{roots, merged, created}`. A tree whose name matches an existing `linkedFrom` at the same level is merged (only missing subfolders added, matched by `localName`); `mergeInto: <folderId>` updates that linked folder |
 | `PATCH /api/folders/<id>` | `{name}` and/or `{parentId}` (refuses cycles) |
 | `DELETE /api/folders/<id>` | deletes it and its subfolders; their docs move up to its parent |
-| `POST /api/docs` | raw PDF body; headers `X-Filename` (URI-encoded), `X-Folder` |
+| `POST /api/docs` | `body` = PDF bytes/Blob; `headers["X-Filename"]` (URI-encoded), `headers["X-Folder"]` |
 | `PATCH/DELETE /api/docs/<id>` | PATCH whitelist: title, folderId, pageCount, lastPage, lastOpenedAt, hasThumb, hasCard |
-| `GET /api/docs/<id>/file`, `GET/PUT …/thumb`, `GET/PUT/POST …/state` | POST = `navigator.sendBeacon` on page close |
-| `GET /api/notes` | `{notes: [...flattened annotations with docId/docTitle/folderId/page/y], folders, docs}` |
-| `POST /api/claude` | `{messages, lang}` → streamed plain text; errors arrive inline as `[[ERROR]] …` |
+| `GET/PUT /api/docs/<id>/state`, `PUT /api/docs/<id>/thumb` | |
+| `GET /api/notes` | flattened annotations with docId/docTitle/folderId/page/y, plus folders and docs |
 
-Use `request.get_json(silent=True)` in routes, never `request.json`: Flask 3 raises 415 on bodiless DELETEs.
+Errors throw `Error` with `.status` (400/404). PDFs are read with `getFile(id)` and covers with `thumbUrl(id)`.
 
-## Claude integration
+## AI (ai.js)
 
-`claude_stream()` runs the local Claude Code CLI (`claude -p --output-format stream-json …`) with tools, settings and MCP turned off and a fixed `SYSTEM_PROMPT` (short, skimmable answers in the chosen language). Multi-turn chats are folded into one transcript prompt. It uses **the Claude login of the computer running the server**, for every account.
+Nobody's Claude is shared. The active provider is resolved by `activeProvider()` from the `fr-ai` setting. In "auto" mode the order is:
+
+1. **`claude-code`**: present only when the page is served by the local launcher (`GET api/claude/status` → `{claudeCode: true}`). `POST api/claude {messages, lang, system}` streams plain text, with errors inline as `[[ERROR]] …`.
+2. **`claude-api`**: the user's own key, sent with `fetch` straight to `https://api.anthropic.com/v1/messages` with `anthropic-dangerous-direct-browser-access: true`, streamed by SSE. Model choices are in `MODELS` (default Sonnet 5.6).
+3. **`builtin`**: Chrome/Edge on-device model. The Summarizer API handles summaries (Chrome 138+) and the Prompt API (`LanguageModel`, Chrome 148+) handles Ask. Desktop only, strong hardware, English/Spanish/Japanese output only.
+   - Auto picks it only when `availability()` is `"available"`. A multi-GB download starts only if the user picks it in settings.
+   - If `create()` fails, `markBuiltinBroken()` turns it off for the session, and summaries fall back to key sentences.
+4. **`none`**: `extract.js` key sentences for summaries and 划重点. Ask and paper cards are off, with a note pointing to settings.
+
+`capabilities(provider)` → `{claude, ask, card, aiSummary, aiKeypoints}` drives the reader: `refreshCaps()` runs at load and on the `fr-ai-changed` event.
 
 Prompts are built in the browser:
-- section summary: `summaryPrompt` in `reader.js`
+- summaries: `summaryPrompt` in `reader.js`
 - Q&A: `buildUserPrompt` (the first free question includes the whole paper)
 - 划重点: `keyPrompt` (JSON array)
 - paper card: `card.js` `prompt()`
 
-When Claude highlights passages from chat, it ends its reply with an ```` ```annotations ```` JSON block. `applyClaudeAnnotations` parses it and places each quote with `findQuote()`. Keep that protocol if you touch the system prompt.
+The system prompt is `systemPrompt(lang)` in `ai.js`. It's the only copy: the launcher receives it from the browser. When Claude highlights passages from chat, it ends its reply with an ```` ```annotations ```` JSON block, which `applyClaudeAnnotations` places with `findQuote()`. Keep that protocol if you touch the system prompt.
+
+**Launcher security** (`server.py`): it binds 127.0.0.1 only. It rejects Host headers other than `localhost:PORT`/`127.0.0.1:PORT` (DNS rebinding), any `/api/` request whose `Origin` is another site, and non-JSON posts. That way no website can spend the user's Claude.
 
 ## Front-end conventions
 
-- **Reader modules get a context object.** `ruler.js`, `tts.js` and `card.js` each export `createX(ctx)`, where `ctx` holds the reader functions they need (`doc()`, `pageDiv`, `pageAt`, `redrawPages`, `jumpTo`, `saveState`, `streamClaude`, …). They are wired up near the bottom of `reader.js`. Build new reader features the same way, not by growing `reader.js`.
-- **Our page layers:** each pdf.js `.page` gets `.fr-marks` (highlights, `mix-blend-mode: multiply`) and `.fr-ui` (buttons and badges), redrawn by `drawPage(n)`. Modules add marks through hooks like `tts.marksFor(n, boxStyle)`.
-- **Text model:** `sections.js` → `doc = {lines, sections, pages}`. A line is `{page, text, size, box, index}` with fractional boxes. `findQuote(doc, quote, pageHint, nearPoint?)` matches ignoring spaces and hyphens. `nearPoint` picks the right occurrence when the same text appears twice on a page.
-- **Language:** the home, sign-in and notes hub pages are in **English** (the owner's request). The reader UI is still **Chinese**, and the new reader features follow it (阅读尺, 朗读, 卡片). Claude's answer language is the per-document `state.lang` toggle. Switching the reader UI to English is in `ROADMAP.md`. Don't mix languages within one page.
-- **Palette:** Harvard-inspired crimson / black / white / beige, defined only as CSS variables in `common.css` (`--accent`, `--accent-hover`, `--accent-soft`, `--accent-text`, `--surface` = beige, `--serif` for headings). Use the variables, never hard-coded hex values (the annotation colours yellow/green/blue/pink are the exception). Dark mode overrides the same variables.
+- **Pages and paths:** the pages sit at the repo root and every path is relative (`static/...`, `reader.html?id=<docId>`, `notes.html`), because GitHub Pages serves the site under `/vibe-app/`. Never use absolute `/…` URLs. Deep links: `reader.html?id=<id>&tab=card` opens the paper card; `reader.html?id=<id>#ann=<annId>` jumps to a highlight.
+- **Reader modules get a context object.** `ruler.js`, `tts.js` and `card.js` export `createX(ctx)` and are wired up near the bottom of `reader.js`. Build new reader features the same way.
+- **Page layers:** each pdf.js `.page` gets `.fr-marks` (highlights, `mix-blend-mode: multiply`) and `.fr-ui` (buttons, badges), redrawn by `drawPage(n)`. Modules add marks through hooks like `tts.marksFor(n, boxStyle)`.
+- **Text model:** `sections.js` → `doc = {lines, sections, pages}`. `findQuote(doc, quote, pageHint, nearPoint?)` matches ignoring spaces and hyphens.
+- **Language:** home and notes hub are in **English**; the reader UI is **Chinese** (阅读尺, 朗读, 卡片, AI 设置). The AI dialog takes `{lang}`. Claude's answer language is the per-document `state.lang`. Don't mix languages within one page. Switching the reader to English is in `ROADMAP.md`.
+- **Palette:** crimson / black / white / beige as CSS variables in `common.css` (`--accent*`, `--surface`, `--serif`). Use the variables; only the annotation colours are hard-coded.
 - **Keyboard (reader):**
-  - with a selection: H highlight, U underline, N note, A ask Claude, R read aloud
-  - without a selection: F ruler, Shift+F 1↔3 lines, ↑/↓ or k/j to move the ruler; Esc stops read aloud
+  - with a selection: H highlight, U underline, N note, A ask, R read aloud
+  - without a selection: F ruler, Shift+F 1↔3 lines, ↑/↓ or k/j move the ruler; Esc stops read aloud
+- **Saving:** reader state saves 400 ms after a change, and immediately on `pagehide` / when the tab is hidden.
 
 ## Feature notes
 
-**Accounts / multi-user.** Sessions are Flask signed cookies (30 days, HttpOnly, SameSite=Lax). Each user sees only `data/users/<uid>/`, and `doc_dir()` checks that ids are alphanumeric. There's no password reset, admin UI or rate limiting yet beyond a 0.4 s delay on a failed login (see ROADMAP).
-
 **Link local folders** (`home.js`, `linkLocalFolders()`):
-- The dialog collects **several folders**: "Add another folder…" opens the picker again, and one or more folders can be dragged in from Finder at once (`webkitGetAsEntry` → `scanEntry`, works in every browser). Each entry can be removed or expanded to preview its tree. Folders that are already linked are flagged "new subfolders only".
-- Destination: always the top level by default (never "the folder that happens to be open"). The dialog's "Put them in" menu changes it, and a folder's ⋯ menu offers "Link local folders here…" (`linkLocalFolders({ parentId })`).
-- "Update from computer…" in a linked folder's ⋯ menu calls `linkLocalFolders({ update })`, which re-scans one local folder and posts it with `mergeInto`.
-- Chrome/Edge use `showDirectoryPicker` and walk only `kind === "directory"` entries. Files are skipped without being opened.
-- Safari/Firefox fall back to `<input webkitdirectory>`. Only the folder part of each `webkitRelativePath` is used, nothing is uploaded, but **empty folders are invisible** this way, and the browser may say it's "uploading".
-- `showDirectoryPicker` only works in a secure context (https or localhost). Over plain-http LAN access the fallback is used.
-- Hidden folders, `node_modules` and `__MACOSX` are skipped.
-- Nothing stays connected: each link or update is a one-time copy of names. Linking the same folder again merges instead of duplicating. Nothing is ever removed or renamed by an update. The user then uploads PDFs into those folders as usual.
+- The dialog collects several folders, either through the picker again or by dragging folders in from Finder (`webkitGetAsEntry`).
+- New folders go to the top level unless "Put them in" says otherwise. "Update from computer…" re-scans one linked folder.
+- Only directory names are read: `showDirectoryPicker` in Chrome/Edge, `webkitdirectory` fallback elsewhere, which can't see empty folders. Hidden folders, `node_modules` and `__MACOSX` are skipped.
+- It's a one-time copy of names; nothing stays connected.
 
-**Focus ruler** (`ruler.js`): an absolutely positioned band inside `.stage` whose huge `box-shadow` dims everything else. It snaps to `doc.lines` and stays within the line's column, so it works on two-column papers. It doesn't work on scanned PDFs, which have no text layer.
+**Focus ruler** (`ruler.js`): a band inside `.stage` whose huge `box-shadow` dims the rest. It snaps to `doc.lines` within the column. It doesn't work on scanned PDFs (no text layer).
 
-**Read aloud** (`tts.js`): browser `speechSynthesis`, one utterance per sentence (`Intl.Segmenter`, with a regex fallback). It starts at the beginning of the sentence at the ruler line or reading position and skips reference sections. Pause is implemented as cancel-and-replay, because native pause is unreliable in Chrome. Voice quality depends on the OS voices; macOS "Premium/Enhanced" voices are ranked first.
+**Read aloud** (`tts.js`): `speechSynthesis`, one utterance per sentence, starting at the sentence that contains the ruler line or reading position, and skipping reference sections. Pause is cancel-and-replay.
 
-**Paper card** (`card.js`): a single Claude call over the full text (capped at 150k chars) with a fixed heading structure. `(p. N)` references become links. It's stored in `state.card`, and `/read/<id>?tab=card` opens it (and generates it if missing).
+**Paper card** (`card.js`): Claude only, one call over the full text (≤150k chars). `(p. N)` references become links.
 
-**Notes hub** (`/notes`): reads every `state.json` for the user on each load, which is fine for hundreds of docs. Each result links to `/read/<docId>#ann=<id>`, and `openFromUrl()` in `reader.js` jumps there and flashes the highlight.
+**Notes hub** (`notes.html`): reads every state on load; each result links to `reader.html?id=…#ann=…`.
 
 ## Known issues / gotchas
 
-- `pdf_viewer.css` asks for `images/loading-icon.gif`, which isn't vendored. The harmless 404 has always been there.
-- Some designed PDFs (e.g. the CEPR report) split text into single-character spans. Selection still works, but test helpers that pick "spans longer than 3 characters" don't.
-- The Claude CLI runs as the server's OS user, so all accounts share the host's Claude usage. That's an open decision for the owner (ROADMAP).
-- `data/` holds personal reading data. Never commit it, upload it or include it in screenshots you share.
+- `pdf_viewer.css` asks for `images/loading-icon.gif`, which isn't vendored (a harmless 404).
+- Browser storage can be wiped by the user ("clear site data") or, rarely, by the browser under disk pressure. Backups are the safety net; the home menu shows how much is stored.
+- The backup format holds PDFs as base64 in one JSON file. That's fine for dozens of papers, but very large libraries would need a streaming/zip format (ROADMAP).
+- Headless Chromium reports the built-in AI as "downloadable" but can't run it. Tests mock it, and the app falls back to key sentences.
+- Some designed PDFs split text into single-character spans. Selection still works; test helpers that pick "spans longer than 3 characters" don't.
+- `data/` (the old server version's storage) may still exist on the owner's computer. It's git-ignored and no longer read by anything; `tools/convert_old_data.py` turns it into a backup file.

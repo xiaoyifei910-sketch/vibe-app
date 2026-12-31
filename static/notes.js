@@ -1,5 +1,5 @@
 // Notes hub: every highlight and note across the user's library, searchable and filterable.
-import { api, bindThemeToggle, esc, flattenFolders, folderAndBelow, folderPath, icon, relTime } from "/static/common.js";
+import { api, bindThemeToggle, esc, flattenFolders, folderAndBelow, folderPath, icon, relTime } from "./common.js";
 
 const $ = (id) => document.getElementById(id);
 const COLORS = ["yellow", "green", "blue", "pink"];
@@ -50,7 +50,7 @@ function filtered() {
 const kind = (n) => n.by === "claude" ? "Claude's note" : n.note ? "Note" : n.type === "underline" ? "Underline" : "Highlight";
 
 function rowHtml(n, showDoc) {
-  return `<a class="note-row c-${n.color} ${n.type}" href="/read/${n.docId}#ann=${encodeURIComponent(n.id)}">
+  return `<a class="note-row c-${n.color} ${n.type}" href="reader.html?id=${n.docId}#ann=${encodeURIComponent(n.id)}">
     <div class="txt">${mark(n.text, f.q)}</div>
     ${n.note ? `<div class="nt">${mark(n.note, f.q)}</div>` : ""}
     <div class="meta">${showDoc ? `<span class="src">${esc(n.docTitle)}</span>` : ""}<span>p. ${n.page ?? "?"}</span><span>${kind(n)}</span>${n.createdAt ? `<span>${relTime(n.createdAt)}</span>` : ""}</div>
@@ -81,7 +81,7 @@ function renderList() {
     const doc = data.docs.find((d) => d.id === docId);
     const path = doc?.folderId ? folderPath(data.folders, doc.folderId).map((x) => x.name).join(" / ") : "";
     return `<section class="doc-group">
-      <div class="doc-head"><a href="/read/${docId}">${esc(items[0].docTitle)}</a><span class="n">${items.length}</span>${path ? `<span class="where">${esc(path)}</span>` : ""}</div>
+      <div class="doc-head"><a href="reader.html?id=${docId}">${esc(items[0].docTitle)}</a><span class="n">${items.length}</span>${path ? `<span class="where">${esc(path)}</span>` : ""}</div>
       <div class="notes">${items.map((n) => rowHtml(n, false)).join("")}</div>
     </section>`;
   }).join("");

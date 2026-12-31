@@ -8,17 +8,17 @@
     try { const t = localStorage.getItem("fr-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
   </script>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%225%22 fill=%22%23a51c30%22/%3E%3Ctext x=%2216%22 y=%2223%22 font-family=%22Georgia,serif%22 font-size=%2220%22 font-weight=%22700%22 fill=%22white%22 text-anchor=%22middle%22%3EF%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/static/lib/pdfjs/pdf_viewer.css" />
-  <link rel="stylesheet" href="/static/common.css" />
-  <link rel="stylesheet" href="/static/reader.css" />
-  <script src="/static/lib/pdf-lib.min.js"></script>
-  <script src="/static/lib/marked.min.js"></script>
-  <script src="/static/lib/purify.min.js"></script>
+  <link rel="stylesheet" href="static/lib/pdfjs/pdf_viewer.css" />
+  <link rel="stylesheet" href="static/common.css" />
+  <link rel="stylesheet" href="static/reader.css" />
+  <script src="static/lib/pdf-lib.min.js"></script>
+  <script src="static/lib/marked.min.js"></script>
+  <script src="static/lib/purify.min.js"></script>
 </head>
 <body>
   <header class="rbar">
     <div class="rbar-left">
-      <a class="btn ghost icon-only" href="/" id="backBtn" title="返回书架"></a>
+      <a class="btn ghost icon-only" href="./" id="backBtn" title="返回书架"></a>
       <button class="btn ghost icon-only" id="outlineBtn" title="章节目录"></button>
       <div class="doc-title" id="docTitle"></div>
     </div>
@@ -78,6 +78,7 @@
         <button class="tab-btn" data-tab="notes" id="tabNotesBtn"></button>
         <button class="tab-btn" data-tab="card" id="tabCardBtn"></button>
         <span class="spacer"></span>
+        <button class="btn ghost icon-only" id="aiBtn" title="AI 设置"></button>
         <button class="btn ghost lang" id="langBtn" title="回答语言"></button>
         <button class="btn ghost icon-only" id="sideClose" title="收起"></button>
       </div>
@@ -90,7 +91,8 @@
             <button class="quote-x" id="quoteClear" title="移除引用"></button>
           </div>
           <div class="chips" id="chips"></div>
-          <div class="input-row">
+          <div class="ask-off" id="askOff" hidden></div>
+          <div class="input-row" id="composerRow">
             <textarea id="askInput" rows="1" placeholder="问 Claude 任何不懂的地方…"></textarea>
             <button class="btn primary icon-only" id="askSend" title="发送 (Enter)"></button>
           </div>
@@ -107,6 +109,6 @@
     </aside>
   </div>
 
-  <script type="module" src="/static/reader.js"></script>
+  <script type="module" src="static/reader.js"></script>
 </body>
 </html>

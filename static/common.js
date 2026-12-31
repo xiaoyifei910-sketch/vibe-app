@@ -1,3 +1,5 @@
+import { localApi } from "./store.js";
+
 // Shared helpers for the home page and the reader.
 
 const ICONS = {
@@ -29,6 +31,7 @@ const ICONS = {
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
   marker: '<path d="M4 20h7"/><path d="M14.5 4.5l5 5L11 18H6v-5z"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
@@ -76,27 +79,11 @@ export function bindThemeToggle(btn) {
 }
 
 // ---------- api ----------
+// The library lives in this browser (store.js). api("/api/...") is answered locally, the same routes the old
+// server had, so pages don't need to know where data is kept. Throws Error(message) like a failed request would.
 
 export async function api(path, opts = {}) {
-  const init = { method: opts.method || "GET", headers: { ...(opts.headers || {}) } };
-  if (opts.json !== undefined) {
-    init.body = JSON.stringify(opts.json);
-    init.headers["Content-Type"] = "application/json";
-  } else if (opts.body !== undefined) {
-    init.body = opts.body;
-  }
-  const res = await fetch(path, init);
-  if (res.status === 401 && !path.startsWith("/api/auth/")) {
-    // signed out (or the session expired): go to the sign-in page and come back here afterwards
-    location.href = "/login?next=" + encodeURIComponent(location.pathname + location.search + location.hash);
-    throw new Error("Please sign in again.");
-  }
-  if (!res.ok) {
-    let msg = res.statusText;
-    try { msg = (await res.json()).error || msg; } catch {}
-    throw new Error(msg);
-  }
-  return res.headers.get("Content-Type")?.includes("json") ? res.json() : res;
+  return localApi(path, opts);
 }
 
 // ---------- small UI pieces ----------

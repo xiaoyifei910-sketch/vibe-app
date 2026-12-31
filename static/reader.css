@@ -332,3 +332,10 @@ body.resizing #viewerContainer { pointer-events: none; }
 .pref:hover { border-bottom-style: solid; }
 
 @media (max-width: 900px) { .pvoice { display: none; } }
+
+/* ---------- when no AI can answer questions (ai.js capabilities) ---------- */
+.ask-off { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; background: var(--surface); border-radius: 8px; padding: 10px 12px; font-size: 13px; color: var(--muted); line-height: 1.55; }
+.ask-off[hidden], .input-row[hidden] { display: none; }
+.ask-off .btn { height: 30px; font-size: 12.5px; }
+#aiBtn.warn { color: var(--muted); }
+.src-tag { font-style: normal; font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 4px; background: var(--bg); color: var(--muted); flex: none; }

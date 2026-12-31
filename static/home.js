@@ -1,14 +1,15 @@
 import {
   api, bindThemeToggle, confirmDialog, esc, flattenFolders, folderAndBelow, folderPath, icon, modal,
   promptText, relTime, showMenu, toast,
-} from "/static/common.js";
-import * as pdfjsLib from "/static/lib/pdfjs/pdf.min.mjs";
+} from "./common.js";
+import { exportLibrary, importLibrary, storageEstimate, thumbUrl } from "./store.js";
+import { openAiSettings } from "./ai.js";
+import * as pdfjsLib from "./lib/pdfjs/pdf.min.mjs";
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = "/static/lib/pdfjs/pdf.worker.min.mjs";
+pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("./lib/pdfjs/pdf.worker.min.mjs", import.meta.url).href;
 
 const ALL = "__all__";
 let lib = { folders: [], docs: [] };
-let me = null;
 let current = ALL;
 let query = "";
 let open = new Set(); // folder ids expanded in the sidebar tree
@@ -54,25 +55,55 @@ function render() {
   renderMain();
 }
 
-// ---------- account ----------
+// ---------- settings menu: AI, backup, restore ----------
+// There are no accounts: the library lives in this browser. Backups are how people move or keep it.
 
-async function loadMe() {
-  const st = await api("/api/auth/status");
-  me = st.user;
-  if (!me) { location.href = "/login"; return; }
-  const initials = (me.name || me.email).split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((s) => s[0].toUpperCase()).join("");
-  $("accountBtn").textContent = initials || "?";
-  $("accountBtn").title = `${me.name} (${me.email})`;
+$("menuBtn").innerHTML = icon("more");
+$("menuBtn").onclick = async () => {
+  const r = $("menuBtn").getBoundingClientRect();
+  const est = await storageEstimate();
+  const used = est?.usage ? `${(est.usage / 1048576).toFixed(est.usage > 104857600 ? 0 : 1)} MB used in this browser` : "Stored in this browser";
+  showMenu(r.right - 250, r.bottom + 6, [
+    { heading: true, label: used },
+    { icon: "sparkle", label: "Claude & AI settings", onClick: () => openAiSettings() },
+    "hr",
+    { icon: "download", label: "Back up library…", onClick: backupLibrary },
+    { icon: "upload", label: "Restore from backup…", onClick: () => $("restoreInput").click() },
+    "hr",
+    { icon: "note", label: "Notes & highlights", onClick: () => { location.href = "notes.html"; } },
+  ]);
+};
+
+async function backupLibrary() {
+  if (!lib.docs.length && !lib.folders.length) { toast("Your library is empty: nothing to back up yet"); return; }
+  toast("Preparing backup…", 60000);
+  try {
+    const blob = await exportLibrary((i, n) => toast(`Preparing backup… ${i} of ${n}`, 60000));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `Focus Reader backup ${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    toast("Backup saved. Keep the file somewhere safe; Restore brings it back on any browser.", 5000);
+  } catch (e) {
+    toast("Backup failed: " + e.message, 5000);
+  }
 }
 
-$("accountBtn").onclick = () => {
-  const r = $("accountBtn").getBoundingClientRect();
-  showMenu(r.right - 220, r.bottom + 6, [
-    { heading: true, label: me ? `${me.name} · ${me.email}` : "" },
-    { icon: "note", label: "Notes & highlights", onClick: () => { location.href = "/notes"; } },
-    "hr",
-    { icon: "logout", label: "Sign out", onClick: async () => { await api("/api/auth/logout", { method: "POST" }); location.href = "/login"; } },
-  ]);
+$("restoreInput").onchange = async () => {
+  const file = $("restoreInput").files[0];
+  $("restoreInput").value = "";
+  if (!file) return;
+  toast("Restoring…", 60000);
+  try {
+    const r = await importLibrary(file);
+    toast(`Restored ${r.added} reading${r.added === 1 ? "" : "s"}${r.folders ? ` and ${r.folders} folder${r.folders === 1 ? "" : "s"}` : ""}${r.skipped ? ` (${r.skipped} already here)` : ""}`, 5000);
+    refresh();
+  } catch (e) {
+    toast("Restore failed: " + e.message, 5000);
+  }
 };
 
 // ---------- sidebar: library links + folder tree ----------
@@ -99,7 +130,7 @@ function renderFolders() {
     <button class="folder-item lib ${current === ALL ? "active" : ""}" data-folder="${ALL}">
       ${icon("library")}<span class="name">All readings</span><span class="n">${lib.docs.length}</span>
     </button>
-    <a class="folder-item lib" href="/notes">${icon("note")}<span class="name">Notes & highlights</span></a>
+    <a class="folder-item lib" href="notes.html">${icon("note")}<span class="name">Notes & highlights</span></a>
     ${linked.length ? `<div class="folder-sep"><span>Linked from computer</span><button class="sep-add" id="linkAdd" title="Link more folders">${icon("plus")}</button></div>
     <div class="tree" role="tree">${linked.map((f) => row(f, 0)).join("")}</div>` : ""}
     <div class="folder-sep"><span>Folders</span><button class="sep-add" id="newFolder" title="New folder">${icon("plus")}</button></div>
@@ -235,7 +266,7 @@ function renderGrid(docs, folder, searching) {
     const f = (current === ALL || searching) && d.folderId ? folderById(d.folderId) : null;
     return `
       <article class="card" data-doc="${d.id}" draggable="true" tabindex="0">
-        <div class="thumb">${d.hasThumb ? `<img src="/api/docs/${d.id}/thumb" alt="" loading="lazy" />` : icon("file")}</div>
+        <div class="thumb">${d.hasThumb ? `<img data-thumb="${d.id}" alt="" />` : icon("file")}</div>
         <div class="card-body">
           <div class="card-title" title="${esc(d.title)}">${esc(d.title)}</div>
           ${f ? `<span class="tag">${esc(f.name)}</span>` : ""}
@@ -246,9 +277,13 @@ function renderGrid(docs, folder, searching) {
       </article>`;
   }).join("");
 
+  grid.querySelectorAll("img[data-thumb]").forEach(async (img) => {
+    const url = await thumbUrl(img.dataset.thumb);
+    if (url) img.src = url; else img.replaceWith(Object.assign(document.createElement("span"), { innerHTML: icon("file") }));
+  });
   grid.querySelectorAll(".card").forEach((card) => {
     const id = card.dataset.doc;
-    const openDoc = () => { location.href = `/read/${id}`; };
+    const openDoc = () => { location.href = `reader.html?id=${id}`; };
     card.addEventListener("click", (e) => { if (!e.target.closest(".more")) openDoc(); });
     card.addEventListener("keydown", (e) => { if (e.key === "Enter") openDoc(); });
     card.addEventListener("dragstart", (e) => {
@@ -264,7 +299,7 @@ function renderGrid(docs, folder, searching) {
       const d = lib.docs.find((x) => x.id === b.dataset.docMenu);
       const r = b.getBoundingClientRect();
       showMenu(r.right - 220, r.bottom + 4, [
-        { icon: "card", label: "Paper card", onClick: () => { location.href = `/read/${d.id}?tab=card`; } },
+        { icon: "card", label: "Paper card", onClick: () => { location.href = `reader.html?id=${d.id}&tab=card`; } },
         { icon: "edit", label: "Rename", onClick: () => renameDoc(d) },
         { icon: "move", label: "Move to…", onClick: () => pickFolder(`Move “${d.title}” to`, d.folderId, null, (fid) => moveDoc(d.id, fid)) },
         "hr",
@@ -614,5 +649,4 @@ addEventListener("drop", (e) => {
   uploadFiles([...e.dataTransfer.files]);
 });
 
-await loadMe();
 refresh();

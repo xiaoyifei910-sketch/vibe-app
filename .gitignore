@@ -28,3 +28,6 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Library backups (contain PDFs and notes)
+Focus Reader backup*.json

@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 URL="http://localhost:5178"
 
 # Already running (e.g. double-clicked twice)? Just open it.
-if curl -s -o /dev/null "$URL/api/library"; then
+if curl -s -o /dev/null -f "$URL/api/claude/status"; then
   open "$URL"
   exit 0
 fi

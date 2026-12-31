@@ -1,17 +1,20 @@
-import { api, bindThemeToggle, closeMenu, esc, icon, showMenu, toast } from "/static/common.js";
-import { extractDocument, findQuote, sectionText } from "/static/sections.js";
-import { buildAnnotatedPdf, saveBytes } from "/static/export.js";
-import { createRuler } from "/static/ruler.js";
-import { createReadAloud } from "/static/tts.js";
-import { createPaperCard } from "/static/card.js";
-import * as pdfjsLib from "/static/lib/pdfjs/pdf.min.mjs";
+import { api, bindThemeToggle, closeMenu, esc, icon, showMenu, toast } from "./common.js";
+import { extractDocument, findQuote, sectionText } from "./sections.js";
+import { buildAnnotatedPdf, saveBytes } from "./export.js";
+import { createRuler } from "./ruler.js";
+import { createReadAloud } from "./tts.js";
+import { createPaperCard } from "./card.js";
+import { getFile } from "./store.js";
+import { activeProvider, builtinStatus, builtinSummarize, capabilities, isClaude, openAiSettings, PROVIDER_NAMES, streamChat } from "./ai.js";
+import { extractiveSummary, keySentencesByPage } from "./extract.js";
+import * as pdfjsLib from "./lib/pdfjs/pdf.min.mjs";
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = "/static/lib/pdfjs/pdf.worker.min.mjs";
+pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("./lib/pdfjs/pdf.worker.min.mjs", import.meta.url).href;
 globalThis.pdfjsLib = pdfjsLib; // pdf_viewer.mjs reads the library from here
-const { EventBus, PDFLinkService, PDFViewer } = await import("/static/lib/pdfjs/pdf_viewer.mjs");
+const { EventBus, PDFLinkService, PDFViewer } = await import("./lib/pdfjs/pdf_viewer.mjs");
 
 const $ = (id) => document.getElementById(id);
-const docId = location.pathname.split("/").pop();
+const docId = new URLSearchParams(location.search).get("id") || "";
 const container = $("viewerContainer");
 const viewerEl = $("viewer");
 const COLORS = ["yellow", "green", "blue", "pink"];
@@ -24,6 +27,7 @@ let doc = null;           // { lines, sections } from sections.js
 let viewer = null;
 let quote = null;         // { text, annId, page } attached to the next question
 let busy = false;
+let caps = { provider: "none", claude: false, ask: false, card: false, aiSummary: false, aiKeypoints: false };
 
 // ---------- toolbar ----------
 
@@ -37,6 +41,8 @@ $("sideBtn").innerHTML = `${icon("sparkle")}<span>Ask Claude</span>`;
 $("rulerBtn").innerHTML = icon("ruler");
 $("speakBtn").innerHTML = icon("speaker");
 $("tabCardBtn").innerHTML = `${icon("card")}卡片`;
+$("aiBtn").innerHTML = icon("gear");
+$("aiBtn").onclick = () => openAiSettings({ lang: "zh" });
 $("sideClose").innerHTML = icon("x");
 $("quoteClear").innerHTML = icon("x");
 $("askSend").innerHTML = icon("send");
@@ -47,7 +53,7 @@ bindThemeToggle($("themeBtn"));
 async function init() {
   const lib = await api("/api/library");
   meta = lib.docs.find((d) => d.id === docId);
-  if (!meta) { location.href = "/"; return; }
+  if (!meta) { location.href = "./"; return; }
   document.title = `${meta.title} · Focus Reader`;
   $("docTitle").textContent = meta.title;
   $("docTitle").title = meta.title;
@@ -68,7 +74,9 @@ async function init() {
   viewer = new PDFViewer({ container, viewer: viewerEl, eventBus, linkService, removePageBorders: true });
   linkService.setViewer(viewer);
 
-  pdf = await pdfjsLib.getDocument({ url: `/api/docs/${docId}/file` }).promise;
+  const file = await getFile(docId);
+  if (!file) throw new Error("这篇文章的 PDF 不在这个浏览器里了");
+  pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
   viewer.setDocument(pdf);
   linkService.setDocument(pdf);
   $("pageCount").textContent = pdf.numPages;
@@ -100,9 +108,27 @@ async function init() {
   redrawAll();
   ruler.reset();
   ruler.render();
-  card.render();
+  await refreshCaps();
   openFromUrl();
 }
+
+// What the active AI can do decides whether Ask is shown, how summaries/划重点 are made, and whether cards can be made.
+async function refreshCaps() {
+  caps = await capabilities(await activeProvider());
+  const off = $("askOff");
+  off.hidden = caps.ask;
+  $("composerRow").hidden = !caps.ask;
+  if (!caps.ask) {
+    off.innerHTML = `<div>${caps.provider === "builtin" ? "这个浏览器的内置 AI 只能做总结，不能回答问题。" : "提问需要 Claude，或电脑版 Chrome 的内置 AI。"}<br>总结和划重点仍然可以用${caps.provider === "none" ? "（会自动挑出关键句）" : ""}。</div>
+      <button class="btn" data-ai-settings>${icon("sparkle")}<span>AI 设置</span></button>`;
+  }
+  $("aiBtn").title = `AI 设置 · 现在用的是：${PROVIDER_NAMES.zh[caps.provider]}`;
+  $("aiBtn").classList.toggle("warn", caps.provider === "none");
+  renderChips();
+  card.render();
+}
+addEventListener("fr-ai-changed", () => refreshCaps());
+document.addEventListener("click", (e) => { if (e.target.closest("[data-ai-settings]")) openAiSettings({ lang: "zh" }); });
 
 // Links from other pages: /read/<id>?tab=card opens the paper card, #ann=<id> jumps to a highlight (from the notes hub).
 function openFromUrl() {
@@ -141,11 +167,16 @@ async function thumbFromPage1() {
 let saveTimer = null;
 function saveState() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => api(`/api/docs/${docId}/state`, { method: "PUT", json: state }).catch(() => toast("保存失败，请检查阅读器是否还在运行")), 400);
+  saveTimer = setTimeout(saveNow, 400);
 }
-addEventListener("beforeunload", () => {
-  if (saveTimer) navigator.sendBeacon?.(`/api/docs/${docId}/state`, new Blob([JSON.stringify(state)], { type: "application/json" }));
-});
+function saveNow() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  return api(`/api/docs/${docId}/state`, { method: "PUT", json: state }).catch((e) => toast("保存失败：" + e.message));
+}
+// leaving the page: write right away (IndexedDB finishes the write even as the page closes)
+addEventListener("pagehide", () => { if (saveTimer) saveNow(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && saveTimer) saveNow(); });
 
 let pageTimer = null;
 function onPageChange(n) {
@@ -708,14 +739,46 @@ async function summarize(s) {
   const last = state.chat[state.chat.length - 1];
   if (last?.kind === "summary" && last.key === s.key && !last.error) { scrollToMsg(last); return; }
   const cached = state.summaries[s.key];
-  const msg = { id: newId(), role: "assistant", kind: "summary", key: s.key, title: s.title, page: s.page, content: cached || "" };
+  const provider = caps.provider;
+  const msg = { id: newId(), role: "assistant", kind: "summary", key: s.key, title: s.title, page: s.page, content: cached || "", source: cached ? state.summarySources?.[s.key] || "claude" : provider };
   state.chat.push(msg);
   renderChat();
   scrollToMsg(msg);
   if (cached) { saveState(); return; }
-  await stream(msg, [{ role: "user", content: summaryPrompt(s) }]);
+
+  // no AI: the section's key sentences, picked on this computer (instant, not cached: it's cheap to redo)
+  if (provider === "none") {
+    msg.source = "extract";
+    msg.content = extractiveSummary(sectionText(doc, s), state.lang);
+    renderMsg(msg);
+    saveState();
+    return;
+  }
+  // the browser's own Summarizer when it has one; otherwise the active chat model
+  if (provider === "builtin" && (await builtinStatus("summarizer")) !== "unavailable") {
+    busy = true;
+    msg.pending = true;
+    renderMsg(msg);
+    try {
+      msg.content = await builtinSummarize(sectionText(doc, s), {
+        lang: state.lang, context: `A section titled "${s.title}" from the paper "${meta.title}".`,
+        onText: (t) => { msg.content = t; renderMsg(msg); },
+      });
+    } catch (e) {
+      // the browser's model didn't run: fall back to key sentences rather than leaving an error
+      msg.source = "extract";
+      msg.content = `*（浏览器内置 AI 没能运行，改用自动挑选的关键句）*\n\n${extractiveSummary(sectionText(doc, s), state.lang)}`;
+    }
+    msg.pending = false;
+    busy = false;
+    renderMsg(msg);
+    if (msg.source === "extract") { saveState(); return; }
+  } else {
+    await stream(msg, [{ role: "user", content: summaryPrompt(s) }], { provider });
+  }
   if (!msg.error && msg.content) {
     state.summaries[s.key] = msg.content;
+    (state.summarySources ||= {})[s.key] = msg.source;
     renderOutline();
   }
   saveState();
@@ -738,9 +801,11 @@ $("quoteClear").onclick = () => { quote = null; renderQuote(); };
 
 function renderChips() {
   const zh = state.lang === "zh";
-  const chips = quote
+  let chips = quote
     ? (zh ? ["解释这个概念", "举个生活中的例子", "用一句话说清楚", "它在这里为什么重要"] : ["Explain this concept", "Give an everyday example", "Say it in one sentence", "Why does it matter here"])
     : (zh ? ["高亮这一节的重要概念", "总结全文", "这篇文章的核心论点是什么"] : ["Highlight key concepts in this section", "Summarize the whole paper", "What is the core argument"]);
+  if (!caps.claude) chips = chips.slice(quote ? 0 : 1); // only Claude can write highlights into the PDF
+  if (!caps.ask) chips = [];
   $("chips").innerHTML = chips.map((c) => `<button class="chip">${esc(c)}</button>`).join("");
   $("chips").querySelectorAll(".chip").forEach((b) => (b.onclick = () => send(b.textContent)));
 }
@@ -800,7 +865,7 @@ ${question}${where}`, withDoc: true };
 
 async function send(text) {
   text = (text ?? $("askInput").value).trim();
-  if (!text || busy || !doc) return;
+  if (!text || busy || !doc || !caps.ask) return;
   $("askInput").value = "";
   autoGrow();
   const built = buildUserPrompt(text, quote);
@@ -827,38 +892,21 @@ function historyForApi(latest) {
   return msgs;
 }
 
-async function stream(msg, messages) {
+async function stream(msg, messages, { provider } = {}) {
   busy = true;
   msg.content = "";
   msg.error = false;
   msg.pending = true;
   renderMsg(msg);
   try {
-    const res = await fetch("/api/claude", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages, lang: state.lang }),
+    msg.content = await streamChat(messages, {
+      lang: state.lang, provider,
+      onText: (t) => { msg.content = t; renderMsg(msg); },
     });
-    checkResponse(res);
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let frame = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      msg.content += dec.decode(value, { stream: true });
-      if (!frame) frame = requestAnimationFrame(() => { frame = 0; renderMsg(msg); });
-    }
-    const errAt = msg.content.indexOf("[[ERROR]]");
-    if (errAt >= 0) {
-      msg.error = true;
-      msg.content = msg.content.slice(errAt + 9).trim();
-    } else if (msg.kind !== "summary") {
-      applyClaudeAnnotations(msg);
-    }
+    if (msg.kind !== "summary") applyClaudeAnnotations(msg);
   } catch (e) {
     msg.error = true;
-    msg.content = "连接失败：" + e.message;
+    msg.content = e.message;
   } finally {
     msg.pending = false;
     busy = false;
@@ -942,7 +990,8 @@ function msgHtml(m) {
     ? `<div class="md thinking typing">${m.kind === "summary" ? "正在读这一节" : cut >= 0 ? "正在文中标注" : "思考中"}</div>`
     : `<div class="md ${m.pending && cut < 0 ? "typing" : ""}">${md(shown)}</div>${cut >= 0 ? `<div class="md thinking typing">正在文中标注</div>` : ""}`;
   if (m.kind === "summary") {
-    return `<div class="sum-head" data-jump="${esc(m.key)}">${icon("sparkle")}<span>${esc(m.title)}</span><small>p.${m.page} ↗</small></div>${body}`;
+    const tag = m.source === "extract" ? "关键句" : m.source === "builtin" ? "内置 AI" : "";
+    return `<div class="sum-head" data-jump="${esc(m.key)}">${icon("sparkle")}<span>${esc(m.title)}</span>${tag ? `<em class="src-tag">${tag}</em>` : ""}<small>p.${m.page} ↗</small></div>${body}`;
   }
   return body + addedCardHtml(m);
 }
@@ -1051,16 +1100,7 @@ Each quote: copied character for character from the text above, from one page, a
 }
 
 async function claudeText(content) {
-  const res = await fetch("/api/claude", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ messages: [{ role: "user", content }], lang: state.lang }),
-  });
-  checkResponse(res);
-  const text = await res.text();
-  const err = text.indexOf("[[ERROR]]");
-  if (err >= 0) throw new Error(text.slice(err + 9).trim());
-  return text;
+  return streamChat([{ role: "user", content }], { lang: state.lang });
 }
 
 function parseJsonArray(text) {
@@ -1069,8 +1109,29 @@ function parseJsonArray(text) {
   try { const v = JSON.parse(text.slice(a, b + 1)); return Array.isArray(v) ? v : []; } catch { return []; }
 }
 
+// Without Claude: pick key sentences on this computer (instant), in the same format.
+function runExtractKeyPoints() {
+  const pageText = new Map();
+  for (const l of doc.lines) {
+    if (SKIP_SECTIONS.test(sectionAtLine(l.index)?.title.trim() || "")) continue;
+    pageText.set(l.page, (pageText.get(l.page) || "") + l.text + "\n");
+  }
+  const picks = keySentencesByPage([...pageText].map(([page, text]) => ({ page, text })));
+  const kp = (state.keypoints = { items: [], doneChunks: keyChunks().map((c) => c.key), visible: true, source: "extract" });
+  for (const it of picks) {
+    const hit = findQuote(doc, it.quote, it.page);
+    if (!hit || hit.page !== it.page || kp.items.some((k) => k.text === it.quote)) continue;
+    kp.items.push({ id: newId(), text: it.quote, rects: mergeRects(hit.rects) });
+  }
+  redrawAll();
+  renderKeyBtn();
+  saveState();
+  toast(`已自动挑出 ${kp.items.length} 句重点（未使用 AI；有 Claude 时会更准）`, 4000);
+}
+
 async function runKeyPoints(restart = false) {
   if (keyRun || !doc) return;
+  if (!caps.aiKeypoints) { runExtractKeyPoints(); return; }
   const chunks = keyChunks();
   if (restart || !state.keypoints) state.keypoints = { items: [], doneChunks: [], visible: true };
   const kp = state.keypoints;
@@ -1170,7 +1231,7 @@ function keyToAnnotation(k, color, extra = {}) {
 
 function keyPointMenu(k, x, y) {
   showMenu(x, y, [
-    { heading: true, label: "Claude 划的重点" },
+    { heading: true, label: state.keypoints?.source === "extract" ? "自动挑出的重点" : "Claude 划的重点" },
     { icon: "sparkle", label: "问 Claude", onClick: () => askAbout(null, keyToAnnotation(k, "blue", { asked: true })) },
     { icon: "note", label: "记笔记", onClick: () => { const a = keyToAnnotation(k, "yellow"); openNoteEditor(a, annRect(a)); } },
     { icon: "highlight", label: "转为我的高亮", onClick: () => keyToAnnotation(k, "yellow") },
@@ -1188,7 +1249,7 @@ $("exportBtn").onclick = async () => {
   const btn = $("exportBtn");
   btn.disabled = true;
   try {
-    const bytes = new Uint8Array(await (await fetch(`/api/docs/${docId}/file`)).arrayBuffer());
+    const bytes = new Uint8Array(await (await getFile(docId)).arrayBuffer());
     const keys = state.keypoints?.visible
       ? state.keypoints.items.map((k) => ({ type: "highlight", color: "key", rects: k.rects, note: "", createdAt: Date.now() }))
       : [];
@@ -1206,35 +1267,9 @@ $("exportBtn").onclick = async () => {
 
 // ---------- focus ruler, read aloud, paper card (each in its own module; see AGENTS.md) ----------
 
-function checkResponse(res) {
-  if (res.status === 401) {
-    location.href = "/login?next=" + encodeURIComponent(location.pathname);
-    throw new Error("请重新登录");
-  }
-  if (!res.ok) throw new Error(`服务器错误 ${res.status}`);
-}
-
-/** Stream a Claude reply; onText(textSoFar) is called at most once per frame. Resolves to the full text. */
-async function streamClaude(messages, onText) {
-  const res = await fetch("/api/claude", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ messages, lang: state.lang }),
-  });
-  checkResponse(res);
-  const reader = res.body.getReader();
-  const dec = new TextDecoder();
-  let text = "";
-  let frame = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    text += dec.decode(value, { stream: true });
-    if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (!text.includes("[[ERROR]]")) onText(text); });
-  }
-  const err = text.indexOf("[[ERROR]]");
-  if (err >= 0) throw new Error(text.slice(err + 9).trim());
-  return text;
+/** Stream a long reply (the paper card) from the active AI. */
+function streamClaude(messages, onText) {
+  return streamChat(messages, { lang: state.lang, onText, maxTokens: 3000 });
 }
 
 const ruler = createRuler({ container, el: $("ruler"), button: $("rulerBtn"), doc: () => doc, pageDiv, pageAt });
@@ -1250,6 +1285,7 @@ $("speakBtn").onclick = () => tts.toggle();
 
 const card = createPaperCard({
   el: $("cardBody"), docId, api, icon, toast, md, jumpTo, saveState, streamClaude, wholeDocText,
+  canGenerate: () => caps.card,
   doc: () => doc, state: () => state, meta: () => meta,
 });
 

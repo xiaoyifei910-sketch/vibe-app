@@ -5,57 +5,63 @@ Vibe-coding app by Ella
 
 ## Focus Reader
 
-A PDF reader that helps you stay focused while reading papers. PDFs are shown exactly as they are. Click a section heading for a quick summary, or select text to highlight, underline, take a note or ask Claude.
-It also has accounts (each person sees only their own library), nested folders, folder structures imported from your computer, a notes overview across all your papers, a focus ruler, read aloud and paper cards.
+A PDF reader that helps you stay focused while reading papers. PDFs are shown exactly as they are. Click a section heading for a quick summary, or select text to highlight, underline, take a note or ask Claude. It also has nested folders, folder structures copied from your computer, a notes overview across all your papers, a focus ruler, read aloud and paper cards.
+
+**Use it in your browser: https://xiaoyifei910-sketch.github.io/vibe-app/** (no sign-up, free)
 
 > For the next agent or developer: start with [AGENTS.md](AGENTS.md) (architecture, data model, conventions, tests). Log changes in [CHANGELOG.md](CHANGELOG.md); plans are in [ROADMAP.md](ROADMAP.md).
 
-### Getting started
+### Your library stays in your browser
 
-Double-click `启动阅读器.command` ("start reader"). The first time, macOS may ask you to allow it in System Settings → Privacy & Security. Or run it from a terminal:
+There are no accounts. Your PDFs, highlights, notes and folders are saved **in the browser you use** and never uploaded anywhere. Nobody else, including the person who made Focus Reader, can see them.
 
-```bash
-python3.14 server.py
-```
+- **Back up** from the ⋯ menu (top right of the library) to download one file with everything. **Restore from backup** brings it back on any computer or browser.
+- Clearing your browser's site data erases the library, so keep a backup of anything important.
+- The online site and a copy running on your own computer keep separate libraries. Use backup and restore to move between them.
 
-Your browser opens http://localhost:5178 automatically. Close the terminal window to stop it.
+### Claude and AI
 
-The first time you open it, **create an account**. The first account automatically takes over any papers, highlights and chats that were already in Focus Reader.
+Summaries and the other AI features use **your own** AI. Nothing is shared, and nobody pays for anyone else. Choose in **Claude & AI settings** (⋯ menu in the library, or the ⚙ in the reader's side panel):
 
-#### Letting other people use it
+| Option | What you get | Cost |
+|---|---|---|
+| **Claude Code on your computer** | Everything: summaries, Ask Claude, 划重点 (key points), paper cards. Only when you run Focus Reader on your own computer (below). | Included in your Claude plan |
+| **Your own Claude API key** | Everything. Create a key at console.anthropic.com → API keys. The key is saved only in your browser and sent only to Anthropic. | You pay Anthropic per use (a summary is usually a few cents) |
+| **Built-in AI in Chrome / Edge** | Summaries and short questions, answered by the browser's own model on your computer (desktop Chrome/Edge, recent version, strong computer, English answers). | Free |
+| **No AI** | Summaries and 划重点 still work: they pick the key sentences automatically. Ask and paper cards are off. | Free |
 
-By default only this computer can open it. To let other people on the same network sign up and sign in:
+"Automatic" uses the best one available.
 
-```bash
-READER_HOST=0.0.0.0 python3.14 server.py
-```
+### Run it on your own computer (optional)
 
-Then send them `http://<this computer's IP>:5178`. Note that when they use Claude features, they're using the Claude account signed in on this computer. Set `READER_ALLOW_SIGNUP=0` to turn off new sign-ups.
+Running it locally lets Focus Reader use the Claude Code you're already signed into, with no API key needed. You need a Mac with Python and [Claude Code](https://claude.com/claude-code).
 
-### Claude features
+1. Download this repository (Code → Download ZIP) and unzip it.
+2. Double-click `启动阅读器.command` ("start reader"). The first time, macOS may ask you to allow it in System Settings → Privacy & Security. Or run `python3 server.py` in a terminal.
+3. Your browser opens http://localhost:5178. Close the terminal window to stop.
 
-Summaries and Q&A run through Claude Code (the `claude` command) on your computer, so no API key is needed.
-If the side panel says sign-in failed, run `claude` in a terminal and type `/login` once.
+If Claude features say sign-in failed, run `claude` in a terminal and type `/login` once.
 
-Optional environment variables: `CLAUDE_MODEL` (default `opus`), `READER_PORT` (default 5178).
+The local launcher only listens on your own computer and refuses requests from other websites, so nothing else can use your Claude.
 
 ### How to use it
 
 **Library**
 - **Folders:** folders can be nested. Drag a paper or a folder onto another folder to move it. The ⋯ menu has rename, new subfolder, move and delete.
-- **Link local folders:** link **several** folders at once (pick them one by one, or drag a few in from Finder). Focus Reader reads only the **names** of those folders and their subfolders and builds the same structure here. It never reads or uploads any files. Linked folders appear under "Linked from computer" in the sidebar. Linking the same folder again only adds new subfolders, and "Update from computer" in a folder's menu updates just that one. Rename folders however you like, then upload the PDFs you need.
-- **Notes & highlights:** every highlight and note from all your papers on one page. Search, filter by folder, colour or type, and click any item to jump back to it in the paper.
+- **Link local folders:** link **several** folders at once (pick them one by one, or drag a few in from Finder). Focus Reader reads only the **names** of those folders and their subfolders and builds the same structure here. It never reads or uploads any files. Linked folders appear under "Linked from computer". Linking the same folder again only adds new subfolders, and "Update from computer" in a folder's menu updates just that one.
+- **Notes & highlights:** every highlight and note from all your papers on one page. Search, filter by folder, colour or type, and click any item to jump back to it.
 
 **Reader** (the reader's buttons are labelled in Chinese; the English meaning is in brackets)
 - **Section summaries:** click a section heading in the PDF, or the ✦ next to it or in the outline on the left.
-- **Annotations:** select text, then right-click. Shortcuts after selecting: `H` highlight, `U` underline, `N` note, `A` ask Claude, `R` read aloud.
+- **Annotations:** select text, then right-click. Shortcuts after selecting: `H` highlight, `U` underline, `N` note, `A` ask, `R` read aloud.
 - **Focus ruler** (阅读尺): press `F` or use the toolbar button. Only the line you're reading stays bright; the rest dims. `↑` `↓` move it line by line; `Shift+F` switches between 1 and 3 lines.
 - **Read aloud** (朗读): the 🔊 toolbar button reads sentence by sentence from where you are, marking the sentence being read. Change the speed or voice; `Esc` stops.
 - **Paper card** (卡片, "card"): this side-panel tab has Claude read the whole paper and write a one-page brief: research question, argument, method, key evidence with page numbers, limits, and how to use it.
-- **Key sentences** (划重点, "mark key points"): Claude marks the sentences a close reading depends on; show, hide or clear them from the same button.
+- **Key sentences** (划重点, "mark key points"): marks the sentences a close reading depends on (picked by Claude, or automatically without AI). Show, hide or clear them from the same button.
+- **AI settings** (⚙ in the side panel): choose where answers come from.
 - **Click an existing annotation** to change its colour, add a note or delete it.
 - **Save as** (另存为): writes your highlights and notes into a new PDF (shown as normal annotations in Acrobat or Preview). The original file is unchanged.
 
-### Data
+### Coming from the older version
 
-All accounts, PDFs, annotations and chats are stored in the `data/` folder (each account in `data/users/<id>/`). Back up that folder to back up everything. It's excluded from git, so it never goes to GitHub.
+The older version kept its library in a `data/` folder next to the app. To bring it over, run `python3 tools/convert_old_data.py` in the app folder. It creates a backup file next to the folder; then choose ⋯ → **Restore from backup…** in Focus Reader. The `data/` folder is only read, never changed.

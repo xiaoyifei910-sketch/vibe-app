@@ -2,6 +2,19 @@
 
 Newest first. Each entry: what changed, which files, and anything the next person must know.
 
+## 2026-12-30 — Browser-only Focus Reader (no accounts, no server needed)
+
+The app now runs entirely in the browser, so anyone can use it from a public GitHub Pages link with no sign-up, and nobody uses or pays for anyone else's AI.
+
+- **Storage in the browser** (`static/store.js`): library, PDFs, covers and reader state live in IndexedDB. `localApi()` answers the same `/api/...` routes the server had, so `home.js`, `reader.js` and `notes.js` barely changed. Folder rules (nesting, linking/merging, delete cascade) were ported 1:1.
+- **No accounts:** sign-in pages, users, sessions and `data/` storage removed. The home page's account button is now a ⋯ menu: Claude & AI settings, **Back up library** (one JSON file with everything) and **Restore from backup**.
+- **Pages moved to the repo root** with relative paths (`reader.html?id=…`, `notes.html`) so GitHub Pages can serve them; `.nojekyll` added.
+- **AI providers** (`static/ai.js`), each user's own: Claude Code via the local launcher, their own Claude API key (called straight from the browser), Chrome/Edge built-in AI (Summarizer and Prompt APIs), or none. A settings dialog on the home page and in the reader (⚙). The system prompt moved here from `server.py`.
+- **Without AI** (`static/extract.js`): section summaries and 划重点 pick key sentences automatically; Ask and paper cards show a note pointing to the settings. If the browser's built-in AI fails to start, summaries fall back to key sentences.
+- **`server.py` is now just the local launcher:** it serves the files and passes Claude requests to this computer's Claude Code. It listens on 127.0.0.1 only and refuses other host names, other websites' requests and non-JSON posts.
+- `tools/convert_old_data.py` turns the old `data/` folder into a backup file to restore.
+- Tests: `test_server.py` (launcher), `test_store.py` (storage, in a browser), `e2e_smoke.py` (launcher + static host, all four AI providers, backup/restore). `test_api.py` removed with the server API it tested.
+
 ## 2026-12-30 — English README
 
 - `README.md` is now the English user guide (what GitHub shows on the repo page); the Chinese guide moved to `README.zh-CN.md`. Each links to the other at the top. Both keep the repo's "vibe-app" header.
