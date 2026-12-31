@@ -1,0 +1,1259 @@
+import { api, bindThemeToggle, closeMenu, esc, icon, showMenu, toast } from "/static/common.js";
+import { extractDocument, findQuote, sectionText } from "/static/sections.js";
+import { buildAnnotatedPdf, saveBytes } from "/static/export.js";
+import { createRuler } from "/static/ruler.js";
+import { createReadAloud } from "/static/tts.js";
+import { createPaperCard } from "/static/card.js";
+import * as pdfjsLib from "/static/lib/pdfjs/pdf.min.mjs";
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = "/static/lib/pdfjs/pdf.worker.min.mjs";
+globalThis.pdfjsLib = pdfjsLib; // pdf_viewer.mjs reads the library from here
+const { EventBus, PDFLinkService, PDFViewer } = await import("/static/lib/pdfjs/pdf_viewer.mjs");
+
+const $ = (id) => document.getElementById(id);
+const docId = location.pathname.split("/").pop();
+const container = $("viewerContainer");
+const viewerEl = $("viewer");
+const COLORS = ["yellow", "green", "blue", "pink"];
+const COLOR_NAMES = { yellow: "黄", green: "绿", blue: "蓝", pink: "粉" };
+
+let meta = null;          // library entry
+let state = null;         // { annotations, chat, summaries, scale, lang, ui }
+let pdf = null;           // pdf.js document
+let doc = null;           // { lines, sections } from sections.js
+let viewer = null;
+let quote = null;         // { text, annId, page } attached to the next question
+let busy = false;
+
+// ---------- toolbar ----------
+
+$("backBtn").innerHTML = icon("back");
+$("outlineBtn").innerHTML = icon("list");
+$("zoomOut").innerHTML = icon("minus");
+$("zoomIn").innerHTML = icon("plus");
+$("exportBtn").innerHTML = `${icon("download")}<span>另存为</span>`;
+$("keyBtn").innerHTML = `${icon("marker")}<span>划重点</span>`;
+$("sideBtn").innerHTML = `${icon("sparkle")}<span>Ask Claude</span>`;
+$("rulerBtn").innerHTML = icon("ruler");
+$("speakBtn").innerHTML = icon("speaker");
+$("tabCardBtn").innerHTML = `${icon("card")}卡片`;
+$("sideClose").innerHTML = icon("x");
+$("quoteClear").innerHTML = icon("x");
+$("askSend").innerHTML = icon("send");
+bindThemeToggle($("themeBtn"));
+
+// ---------- load ----------
+
+async function init() {
+  const lib = await api("/api/library");
+  meta = lib.docs.find((d) => d.id === docId);
+  if (!meta) { location.href = "/"; return; }
+  document.title = `${meta.title} · Focus Reader`;
+  $("docTitle").textContent = meta.title;
+  $("docTitle").title = meta.title;
+
+  state = await api(`/api/docs/${docId}/state`);
+  state.annotations ||= [];
+  state.chat ||= [];
+  state.summaries ||= {};
+  state.lang ||= "zh";
+  state.ui ||= { outline: innerWidth > 1100, side: innerWidth > 900, tab: "claude" };
+  applyUi();
+  renderLang();
+  renderChat();
+  renderAnnList();
+
+  const eventBus = new EventBus();
+  const linkService = new PDFLinkService({ eventBus });
+  viewer = new PDFViewer({ container, viewer: viewerEl, eventBus, linkService, removePageBorders: true });
+  linkService.setViewer(viewer);
+
+  pdf = await pdfjsLib.getDocument({ url: `/api/docs/${docId}/file` }).promise;
+  viewer.setDocument(pdf);
+  linkService.setDocument(pdf);
+  $("pageCount").textContent = pdf.numPages;
+
+  eventBus.on("pagesinit", () => {
+    viewer.currentScaleValue = state.scale || "page-width";
+    if (meta.lastPage > 1) viewer.currentPageNumber = Math.min(meta.lastPage, pdf.numPages);
+    $("loading").hidden = true;
+  });
+  eventBus.on("pagerendered", (e) => {
+    drawPage(e.pageNumber);
+    ruler.render();
+    if (e.pageNumber === 1) thumbFromPage1().catch(() => { meta.hasThumb = false; });
+  });
+  eventBus.on("textlayerrendered", (e) => drawPage(e.pageNumber));
+  eventBus.on("pagechanging", (e) => onPageChange(e.pageNumber));
+  eventBus.on("scalechanging", (e) => {
+    $("zoomLabel").textContent = Math.round(e.scale * 100) + "%";
+    requestAnimationFrame(() => ruler.render());
+    state.scale = viewer.currentScaleValue;
+    saveState();
+  });
+
+  api(`/api/docs/${docId}`, { method: "PATCH", json: { lastOpenedAt: Date.now(), pageCount: pdf.numPages } });
+
+  doc = await extractDocument(pdf);
+  renderKeyBtn();
+  renderOutline();
+  redrawAll();
+  ruler.reset();
+  ruler.render();
+  card.render();
+  openFromUrl();
+}
+
+// Links from other pages: /read/<id>?tab=card opens the paper card, #ann=<id> jumps to a highlight (from the notes hub).
+function openFromUrl() {
+  const annId = new URLSearchParams(location.hash.slice(1)).get("ann");
+  const tab = new URLSearchParams(location.search).get("tab");
+  if (annId || tab) history.replaceState(null, "", location.pathname);
+  if (annId) {
+    const a = findAnn(annId);
+    if (a) {
+      setUi({ side: true, tab: "notes" });
+      setTimeout(() => jumpTo(a.rects[0].p, a.rects[0].y, a), 300);
+    }
+  }
+  if (tab === "card") {
+    setUi({ side: true, tab: "card" });
+    if (!state.card?.content) card.generate();
+  }
+}
+
+// Cover image for the home page, copied from page 1 once the viewer has drawn it.
+async function thumbFromPage1() {
+  const src = pageDiv(1)?.querySelector("canvas");
+  if (!src || !src.width || meta.hasThumb) return;
+  meta.hasThumb = true;
+  const canvas = document.createElement("canvas");
+  canvas.width = 400;
+  canvas.height = Math.round((400 * src.height) / src.width);
+  canvas.getContext("2d").drawImage(src, 0, 0, canvas.width, canvas.height);
+  const blob = await (await fetch(canvas.toDataURL("image/png"))).blob();
+  await api(`/api/docs/${docId}/thumb`, { method: "PUT", body: blob });
+  await api(`/api/docs/${docId}`, { method: "PATCH", json: { hasThumb: true } });
+}
+
+// ---------- persistence ----------
+
+let saveTimer = null;
+function saveState() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => api(`/api/docs/${docId}/state`, { method: "PUT", json: state }).catch(() => toast("保存失败，请检查阅读器是否还在运行")), 400);
+}
+addEventListener("beforeunload", () => {
+  if (saveTimer) navigator.sendBeacon?.(`/api/docs/${docId}/state`, new Blob([JSON.stringify(state)], { type: "application/json" }));
+});
+
+let pageTimer = null;
+function onPageChange(n) {
+  if (document.activeElement !== $("pageInput")) $("pageInput").value = n;
+  $("readProgress").style.width = `${(n / pdf.numPages) * 100}%`;
+  clearTimeout(pageTimer);
+  pageTimer = setTimeout(() => api(`/api/docs/${docId}`, { method: "PATCH", json: { lastPage: n } }), 800);
+}
+
+// ---------- panels ----------
+
+function applyUi() {
+  document.body.classList.toggle("no-outline", !state.ui.outline);
+  document.body.classList.toggle("no-side", !state.ui.side);
+  $("outlineBtn").classList.toggle("active", state.ui.outline);
+  $("sideBtn").classList.toggle("active", state.ui.side);
+  for (const b of document.querySelectorAll(".tab-btn")) b.classList.toggle("active", b.dataset.tab === state.ui.tab);
+  $("tab-claude").hidden = state.ui.tab !== "claude";
+  $("tab-notes").hidden = state.ui.tab !== "notes";
+  $("tab-card").hidden = state.ui.tab !== "card";
+  // the viewer keeps "page-width" in sync when its container resizes
+  if (viewer?.pdfDocument && typeof viewer.currentScaleValue === "string") {
+    requestAnimationFrame(() => { viewer.currentScaleValue = viewer.currentScaleValue; });
+  }
+}
+
+// ---------- resizable side panels ----------
+
+const PANEL = {
+  side: { el: () => $("side"), def: 392, min: 300, key: "fr-side-w" },
+  outline: { el: () => $("outline"), def: 268, min: 200, key: "fr-outline-w" },
+};
+const maxPanel = () => Math.max(320, Math.round(innerWidth * 0.6));
+
+function setPanelWidth(name, w, save = true) {
+  const cfg = PANEL[name];
+  const width = Math.round(Math.min(Math.max(w, cfg.min), maxPanel()));
+  cfg.el().style.width = width + "px";
+  if (save) try { localStorage.setItem(cfg.key, String(width)); } catch {}
+  return width;
+}
+
+function refitPages() {
+  // a fit-to-width zoom follows the new space; a fixed zoom (e.g. 130%) stays as it is
+  if (viewer?.pdfDocument && typeof viewer.currentScaleValue === "string") viewer.currentScaleValue = viewer.currentScaleValue;
+}
+
+for (const name of Object.keys(PANEL)) {
+  try { const w = Number(localStorage.getItem(PANEL[name].key)); if (w) setPanelWidth(name, w, false); } catch {}
+}
+
+document.querySelectorAll(".resizer").forEach((handle) => {
+  const name = handle.dataset.resize;
+  const panel = PANEL[name].el();
+  handle.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    handle.classList.add("dragging");
+    document.body.classList.add("resizing");
+    const startX = e.clientX, startW = panel.getBoundingClientRect().width;
+    const move = (ev) => {
+      const dx = ev.clientX - startX;
+      setPanelWidth(name, name === "side" ? startW - dx : startW + dx, false);
+    };
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
+      handle.classList.remove("dragging");
+      document.body.classList.remove("resizing");
+      setPanelWidth(name, panel.getBoundingClientRect().width);
+      refitPages();
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
+  });
+  // double-click: the side panel flips between normal and wide; the outline goes back to normal
+  handle.addEventListener("dblclick", () => {
+    const cfg = PANEL[name];
+    const wide = Math.round(innerWidth * 0.45);
+    const now = panel.getBoundingClientRect().width;
+    setPanelWidth(name, name === "side" && Math.abs(now - cfg.def) < 20 ? wide : cfg.def);
+    refitPages();
+  });
+});
+
+function setUi(patch) {
+  Object.assign(state.ui, patch);
+  applyUi();
+  saveState();
+}
+
+$("outlineBtn").onclick = () => setUi({ outline: !state.ui.outline });
+$("sideBtn").onclick = () => setUi({ side: !state.ui.side });
+$("sideClose").onclick = () => setUi({ side: false });
+for (const b of document.querySelectorAll(".tab-btn")) b.onclick = () => setUi({ tab: b.dataset.tab });
+$("tabClaudeBtn").innerHTML = `${icon("sparkle")}Ask Claude`;
+
+function renderLang() {
+  $("langBtn").textContent = state.lang === "zh" ? "中文回答" : "English";
+}
+$("langBtn").onclick = () => { state.lang = state.lang === "zh" ? "en" : "zh"; renderLang(); renderChips(); saveState(); };
+
+// ---------- zoom & paging ----------
+
+$("zoomIn").onclick = () => viewer.increaseScale();
+$("zoomOut").onclick = () => viewer.decreaseScale();
+$("zoomLabel").onclick = () => { viewer.currentScaleValue = "page-width"; };
+$("pageInput").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  const n = parseInt(e.target.value, 10);
+  if (n >= 1 && n <= pdf.numPages) viewer.currentPageNumber = n;
+  e.target.blur();
+});
+container.addEventListener("wheel", (e) => {
+  if (!e.ctrlKey && !e.metaKey) return;
+  e.preventDefault();
+  e.deltaY < 0 ? viewer.increaseScale() : viewer.decreaseScale();
+}, { passive: false });
+
+// ---------- drawing our layers on each page ----------
+
+function pageDiv(n) {
+  return viewer?.getPageView(n - 1)?.div || null;
+}
+
+function layers(n) {
+  const div = pageDiv(n);
+  if (!div) return null;
+  let marks = div.querySelector(":scope > .fr-marks");
+  let ui = div.querySelector(":scope > .fr-ui");
+  if (!marks) { marks = document.createElement("div"); marks.className = "fr-marks"; div.appendChild(marks); }
+  if (!ui) { ui = document.createElement("div"); ui.className = "fr-ui"; div.appendChild(ui); }
+  return { marks, ui };
+}
+
+const pct = (v) => `${(v * 100).toFixed(3)}%`;
+const boxStyle = (r) => `left:${pct(r.x)};top:${pct(r.y)};width:${pct(r.w)};height:${pct(r.h)}`;
+
+function drawPage(n) {
+  if (!state) return;
+  const l = layers(n);
+  if (!l) return;
+  let marks = "";
+  let ui = "";
+  if (state.keypoints?.visible) {
+    for (const k of state.keypoints.items) {
+      for (const r of k.rects) if (r.p === n) marks += `<div class="mk-key" data-key="${k.id}" style="${boxStyle(r)}"></div>`;
+    }
+  }
+  for (const a of state.annotations) {
+    const rects = a.rects.filter((r) => r.p === n);
+    if (!rects.length) continue;
+    for (const r of rects) marks += `<div class="mk-${a.type} c-${a.color}" data-ann="${a.id}" style="${boxStyle(r)}"></div>`;
+    if (a.note && a.rects[0].p === n) {
+      const right = Math.max(...rects.map((r) => r.x + r.w)); // past the widest line, so it covers no text
+      ui += `<button class="note-badge ${a.by === "claude" ? "by-claude" : ""}" data-note="${a.id}" title="${esc(a.note)}" style="left:${pct(Math.min(right, 0.96))};top:${pct(rects[0].y)}">${icon("note")}</button>`;
+    }
+  }
+  marks += tts.marksFor(n, boxStyle);
+  for (const s of doc?.sections || []) {
+    if (!s.box || s.page !== n) continue;
+    ui += `<div class="hd-box" data-sec="${s.key}" style="${boxStyle(pad(s.box, 0.006))}"></div>`;
+    ui += `<button class="hd-pill" data-sum="${s.key}" title="总结这一节" style="left:calc(${pct(s.box.x)} - 8px);top:${pct(s.box.y + s.box.h / 2)}">${icon("sparkle")}总结</button>`;
+  }
+  l.marks.innerHTML = marks;
+  l.ui.innerHTML = ui;
+}
+
+function pad(b, d) {
+  return { x: b.x - d, y: b.y - d / 2, w: b.w + 2 * d, h: b.h + d };
+}
+
+function redrawAll() {
+  if (!pdf) return;
+  // pages drawn earlier keep their marks even before pdf.js renders them, so refresh every page
+  for (let n = 1; n <= pdf.numPages; n++) if (pageDiv(n)?.querySelector(".canvasWrapper, .textLayer, .fr-marks")) drawPage(n);
+}
+
+function redrawPages(pages) {
+  for (const n of new Set(pages)) drawPage(n);
+}
+
+// ---------- hit testing: which page / annotation / heading is under the mouse ----------
+
+function pageAt(x, y) {
+  for (const div of viewerEl.querySelectorAll(".page")) {
+    const r = div.getBoundingClientRect();
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+      return { n: Number(div.dataset.pageNumber), rect: r, fx: (x - r.left) / r.width, fy: (y - r.top) / r.height };
+    }
+  }
+  return null;
+}
+
+function hitTest(x, y) {
+  const p = pageAt(x, y);
+  if (!p) return null;
+  const inside = (b, slop = 0) => p.fx >= b.x - slop && p.fx <= b.x + b.w + slop && p.fy >= b.y - slop && p.fy <= b.y + b.h + slop;
+  for (let i = state.annotations.length - 1; i >= 0; i--) {
+    const a = state.annotations[i];
+    if (a.rects.some((r) => r.p === p.n && inside(r, 0.002))) return { ann: a };
+  }
+  if (state.keypoints?.visible) {
+    const k = state.keypoints.items.find((k) => k.rects.some((r) => r.p === p.n && inside(r, 0.002)));
+    if (k) return { key: k };
+  }
+  const s = doc?.sections.find((s) => s.box && s.page === p.n && inside(pad(s.box, 0.006)));
+  if (s) return { section: s };
+  return null;
+}
+
+let hoverFrame = 0;
+container.addEventListener("mousemove", (e) => {
+  if (hoverFrame) return;
+  hoverFrame = requestAnimationFrame(() => {
+    hoverFrame = 0;
+    if (e.buttons) return;
+    const hit = hitTest(e.clientX, e.clientY);
+    container.style.cursor = hit ? "pointer" : "";
+    for (const el of viewerEl.querySelectorAll(".hd-box.hover")) el.classList.remove("hover");
+    if (hit?.section) viewerEl.querySelector(`.hd-box[data-sec="${CSS.escape(hit.section.key)}"]`)?.classList.add("hover");
+  });
+});
+
+container.addEventListener("click", (e) => {
+  const pill = e.target.closest("[data-sum]");
+  if (pill) { summarize(doc.sections.find((s) => s.key === pill.dataset.sum)); return; }
+  const badge = e.target.closest("[data-note]");
+  if (badge) { const a = findAnn(badge.dataset.note); openNoteEditor(a, badge.getBoundingClientRect()); return; }
+  if (e.target.closest("a, .annotationLayer section")) return;
+  if (!getSelection().isCollapsed) return;
+  const hit = hitTest(e.clientX, e.clientY);
+  if (hit?.ann) annotationMenu(hit.ann, e.clientX, e.clientY);
+  else if (hit?.key) keyPointMenu(hit.key, e.clientX, e.clientY);
+  else if (hit?.section) summarize(hit.section);
+});
+
+// ---------- selection → rectangles ----------
+
+function readSelection() {
+  const sel = getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+  const range = sel.getRangeAt(0);
+  if (!viewerEl.contains(range.commonAncestorContainer)) return null;
+  const text = sel.toString().replace(/\s+/g, " ").trim();
+  if (!text) return null;
+
+  const pageBoxes = [...viewerEl.querySelectorAll(".page")].map((div) => ({ n: Number(div.dataset.pageNumber), r: div.getBoundingClientRect() }));
+  const rects = [];
+  for (const cr of range.getClientRects()) {
+    if (cr.width < 1 || cr.height < 1) continue;
+    const cx = cr.left + cr.width / 2, cy = cr.top + cr.height / 2;
+    const pb = pageBoxes.find(({ r }) => cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom);
+    if (!pb) continue;
+    const r = { p: pb.n, x: (cr.left - pb.r.left) / pb.r.width, y: (cr.top - pb.r.top) / pb.r.height, w: cr.width / pb.r.width, h: cr.height / pb.r.height };
+    if (r.h > 0.08 || (r.w > 0.85 && r.h > 0.03)) continue; // pdf.js helper elements, not text
+    rects.push(r);
+  }
+  if (!rects.length) return null;
+  return { text, rects: mergeRects(rects) };
+}
+
+function mergeRects(rects) {
+  rects.sort((a, b) => a.p - b.p || a.y - b.y || a.x - b.x);
+  const out = [];
+  for (const r of rects) {
+    const prev = out.find((o) => {
+      if (o.p !== r.p) return false;
+      const overlap = Math.min(o.y + o.h, r.y + r.h) - Math.max(o.y, r.y);
+      return overlap > Math.min(o.h, r.h) * 0.6 && r.x <= o.x + o.w + 0.015 && r.x + r.w >= o.x - 0.015;
+    });
+    if (prev) {
+      const x = Math.min(prev.x, r.x), y = Math.min(prev.y, r.y);
+      prev.w = Math.max(prev.x + prev.w, r.x + r.w) - x;
+      prev.h = Math.max(prev.y + prev.h, r.y + r.h) - y;
+      prev.x = x; prev.y = y;
+    } else out.push({ ...r });
+  }
+  return out;
+}
+
+// ---------- annotations ----------
+
+const findAnn = (id) => state.annotations.find((a) => a.id === id);
+
+function addAnnotation(sel, type, color, extra = {}) {
+  const a = { id: crypto.randomUUID().slice(0, 12), type, color, text: sel.text, rects: sel.rects, note: "", createdAt: Date.now(), ...extra };
+  state.annotations.push(a);
+  getSelection().removeAllRanges();
+  redrawPages(a.rects.map((r) => r.p));
+  renderAnnList();
+  saveState();
+  return a;
+}
+
+function updateAnnotation(a, patch) {
+  Object.assign(a, patch);
+  redrawPages(a.rects.map((r) => r.p));
+  renderAnnList();
+  saveState();
+}
+
+function deleteAnnotation(a) {
+  state.annotations = state.annotations.filter((x) => x !== a);
+  redrawPages(a.rects.map((r) => r.p));
+  renderAnnList();
+  saveState();
+  toast("已删除标注");
+}
+
+function swatchRow(current, onPick) {
+  return {
+    html: `<div class="swatches">${COLORS.map((c) => `<button class="sw c-${c} ${c === current ? "on" : ""}" data-c="${c}" title="${COLOR_NAMES[c]}色高亮"></button>`).join("")}</div>`,
+    onMount: (el) => el.querySelectorAll(".sw").forEach((b) => {
+      b.addEventListener("mousedown", (e) => e.preventDefault());
+      b.addEventListener("click", () => { closeMenu(); onPick(b.dataset.c); });
+    }),
+  };
+}
+
+function selectionMenu(x, y, sel) {
+  showMenu(x, y, [
+    swatchRow(null, (c) => addAnnotation(sel, "highlight", c)),
+    { icon: "highlight", label: "高亮", kbd: "H", onClick: () => addAnnotation(sel, "highlight", "yellow") },
+    { icon: "underline", label: "划线", kbd: "U", onClick: () => addAnnotation(sel, "underline", "blue") },
+    { icon: "note", label: "记笔记", kbd: "N", onClick: () => noteFromSelection(sel) },
+    { icon: "sparkle", label: "问 Claude", kbd: "A", onClick: () => askAbout(sel) },
+    { icon: "speaker", label: "朗读", kbd: "R", onClick: () => { getSelection().removeAllRanges(); tts.startFromSelection(sel); } },
+    "hr",
+    { icon: "copy", label: "复制", kbd: "⌘C", onClick: () => navigator.clipboard.writeText(sel.text).then(() => toast("已复制")) },
+  ]);
+}
+
+function annotationMenu(a, x, y) {
+  const r = annRect(a);
+  showMenu(x, y, [
+    swatchRow(a.color, (c) => updateAnnotation(a, { color: c })),
+    a.type === "highlight"
+      ? { icon: "underline", label: "改为划线", onClick: () => updateAnnotation(a, { type: "underline" }) }
+      : { icon: "highlight", label: "改为高亮", onClick: () => updateAnnotation(a, { type: "highlight" }) },
+    { icon: "note", label: a.note ? "编辑笔记" : "添加笔记", onClick: () => openNoteEditor(a, r) },
+    { icon: "sparkle", label: "问 Claude", onClick: () => askAbout(null, a) },
+    { icon: "copy", label: "复制文字", onClick: () => navigator.clipboard.writeText(a.text).then(() => toast("已复制")) },
+    "hr",
+    { icon: "trash", label: "删除标注", danger: true, onClick: () => deleteAnnotation(a) },
+  ]);
+}
+
+function annRect(a) {
+  const div = pageDiv(a.rects[0].p);
+  if (!div) return null;
+  const pr = div.getBoundingClientRect();
+  const r = a.rects[a.rects.length - 1];
+  return { left: pr.left + r.x * pr.width, top: pr.top + r.y * pr.height, bottom: pr.top + (r.y + r.h) * pr.height, right: pr.left + (r.x + r.w) * pr.width };
+}
+
+container.addEventListener("contextmenu", (e) => {
+  const sel = readSelection();
+  if (sel) { e.preventDefault(); selectionMenu(e.clientX, e.clientY, sel); return; }
+  const hit = hitTest(e.clientX, e.clientY);
+  if (hit?.ann) { e.preventDefault(); annotationMenu(hit.ann, e.clientX, e.clientY); }
+  else if (hit?.key) { e.preventDefault(); keyPointMenu(hit.key, e.clientX, e.clientY); }
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.("input, textarea")) return;
+  const key = e.key.toLowerCase();
+  if (!"hunar".includes(key) || key.length !== 1) return;
+  const sel = readSelection();
+  if (!sel) return;
+  e.preventDefault();
+  if (key === "h") addAnnotation(sel, "highlight", "yellow");
+  if (key === "u") addAnnotation(sel, "underline", "blue");
+  if (key === "n") noteFromSelection(sel);
+  if (key === "a") askAbout(sel);
+  if (key === "r") { getSelection().removeAllRanges(); tts.startFromSelection(sel); }
+});
+
+// ---------- notes ----------
+
+function noteFromSelection(sel) {
+  const rangeRect = getSelection().getRangeAt(0).getBoundingClientRect();
+  const a = addAnnotation(sel, "highlight", "yellow");
+  openNoteEditor(a, rangeRect, true);
+}
+
+function openNoteEditor(a, anchor, isNew = false) {
+  document.querySelector(".note-pop")?.remove();
+  const pop = document.createElement("div");
+  pop.className = "note-pop";
+  pop.innerHTML = `<div class="q">${esc(a.text)}</div>
+    <textarea placeholder="写下你的想法…（⌘ + Enter 保存）">${esc(a.note || "")}</textarea>
+    <div class="actions"><button class="btn ghost" data-x>取消</button><button class="btn primary" data-ok>保存</button></div>`;
+  document.body.appendChild(pop);
+  const left = Math.min(Math.max(8, (anchor?.left ?? innerWidth / 2) - 20), innerWidth - 316);
+  let top = (anchor?.bottom ?? innerHeight / 3) + 8;
+  if (top + pop.offsetHeight > innerHeight - 8) top = Math.max(8, (anchor?.top ?? 0) - pop.offsetHeight - 8);
+  pop.style.left = left + "px";
+  pop.style.top = top + "px";
+  const ta = pop.querySelector("textarea");
+  ta.focus();
+  const close = (save) => {
+    pop.remove();
+    document.removeEventListener("mousedown", outside, true);
+    if (save) updateAnnotation(a, { note: ta.value.trim() });
+    else if (isNew && !a.note) deleteAnnotationQuiet(a);
+  };
+  const outside = (e) => { if (!pop.contains(e.target)) close(ta.value.trim() !== (a.note || "")); };
+  setTimeout(() => document.addEventListener("mousedown", outside, true), 0);
+  pop.querySelector("[data-x]").onclick = () => close(false);
+  pop.querySelector("[data-ok]").onclick = () => close(true);
+  ta.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) close(true);
+    if (e.key === "Escape") close(false);
+  });
+}
+
+function deleteAnnotationQuiet(a) {
+  state.annotations = state.annotations.filter((x) => x !== a);
+  redrawPages(a.rects.map((r) => r.p));
+  renderAnnList();
+  saveState();
+}
+
+// ---------- annotation list (side panel) ----------
+
+function renderAnnList() {
+  const list = $("annList");
+  const anns = [...state.annotations].sort((a, b) => a.rects[0].p - b.rects[0].p || a.rects[0].y - b.rects[0].y);
+  $("tabNotesBtn").innerHTML = `${icon("note")}标注 ${anns.length ? `<span class="badge">${anns.length}</span>` : ""}`;
+  if (!anns.length) {
+    list.innerHTML = `<div class="chat-empty"><h4>还没有标注</h4>选中文字后点右键：<br>高亮、划线、记笔记、问 Claude。<br><br>快捷键：选中后按 <b>H</b> 高亮 · <b>U</b> 划线 · <b>N</b> 笔记 · <b>A</b> 问 Claude</div>`;
+    return;
+  }
+  let lastPage = 0;
+  list.innerHTML = anns.map((a) => {
+    const p = a.rects[0].p;
+    const head = p !== lastPage ? `<div class="ann-page">第 ${p} 页</div>` : "";
+    lastPage = p;
+    return `${head}<div class="ann c-${a.color} ${a.type}" data-id="${a.id}">
+      <div class="meta">${a.by === "claude" ? "Claude 注释" : a.type === "underline" ? "划线" : a.note ? "笔记" : "高亮"}</div>
+      <div class="txt">${esc(a.text)}</div>
+      ${a.note ? `<div class="nt">${esc(a.note)}</div>` : ""}
+      <button class="del" title="删除">${icon("trash")}</button>
+    </div>`;
+  }).join("");
+  list.querySelectorAll(".ann").forEach((el) => {
+    const a = findAnn(el.dataset.id);
+    el.addEventListener("click", (e) => {
+      if (e.target.closest(".del")) { deleteAnnotation(a); return; }
+      jumpTo(a.rects[0].p, a.rects[0].y, a);
+    });
+  });
+}
+
+function jumpTo(page, y = 0, flashAnn = null) {
+  const div = pageDiv(page);
+  if (!div) return;
+  const top = div.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
+  container.scrollTo({ top: top + y * div.clientHeight - 80, behavior: "smooth" });
+  if (flashAnn) {
+    setTimeout(() => {
+      drawPage(page);
+      viewerEl.querySelectorAll(`[data-ann="${flashAnn.id}"]`).forEach((el) => el.classList.add("mk-flash"));
+    }, 450);
+  }
+}
+
+// ---------- outline ----------
+
+function renderOutline() {
+  const list = $("outlineList");
+  if (!doc.sections.length) {
+    list.innerHTML = `<div class="muted pad">没有找到文字内容（可能是扫描版 PDF）。</div>`;
+    return;
+  }
+  list.innerHTML = doc.sections.map((s) => `
+    <div class="sec ${state.summaries[s.key] ? "done" : ""}" data-key="${esc(s.key)}">
+      <div class="t">${esc(s.title)}<div class="p">p.${s.page}</div></div>
+      <button class="sum" title="总结这一节">${icon("sparkle")}</button>
+    </div>`).join("");
+  list.querySelectorAll(".sec").forEach((el) => {
+    const s = doc.sections.find((x) => x.key === el.dataset.key);
+    el.addEventListener("click", (e) => {
+      if (e.target.closest(".sum")) summarize(s);
+      else jumpTo(s.page, s.box?.y ?? 0);
+    });
+  });
+  markCurrentSection();
+}
+
+function sectionAtLine(index) {
+  let cur = doc.sections[0];
+  for (const s of doc.sections) if (s.start <= index) cur = s;
+  return cur;
+}
+
+let scrollFrame = 0;
+container.addEventListener("scroll", () => {
+  if (scrollFrame) return;
+  scrollFrame = requestAnimationFrame(() => { scrollFrame = 0; markCurrentSection(); ruler.render(); });
+});
+
+// The page and section at the reading position (a third of the way down the view).
+function readingPosition() {
+  if (!doc?.sections.length) return null;
+  const cr = container.getBoundingClientRect();
+  const p = pageAt(cr.left + cr.width / 2, cr.top + cr.height * 0.3);
+  if (!p) return null;
+  let section = doc.sections[0];
+  for (const s of doc.sections) {
+    const sy = s.box?.y ?? doc.lines[s.start]?.box.y ?? 0;
+    if (s.page < p.n || (s.page === p.n && sy <= p.fy)) section = s;
+  }
+  return { page: p.n, section };
+}
+
+function markCurrentSection() {
+  const pos = readingPosition();
+  if (!pos) return;
+  const cur = pos.section;
+  $("outlineList").querySelectorAll(".sec").forEach((el) => {
+    const on = el.dataset.key === cur.key;
+    if (on && !el.classList.contains("current")) el.scrollIntoView({ block: "nearest" });
+    el.classList.toggle("current", on);
+  });
+}
+
+// ---------- Claude ----------
+
+const T = {
+  zh: { one: "一句话：", points: "要点", terms: "关键概念：" },
+  en: { one: "In one line:", points: "Key points", terms: "Key terms:" },
+};
+
+function summaryPrompt(s) {
+  const t = T[state.lang];
+  let text = sectionText(doc, s);
+  if (text.length > 60000) text = text.slice(0, 60000) + "\n[…]";
+  return `I'm reading "${meta.title}". Summarize the section "${s.title}" (starts on page ${s.page}) so I can grasp it in 30 seconds.
+
+<document>
+${text}
+</document>
+
+Use exactly this format:
+**${t.one}** what this section says and why it matters, in one sentence.
+
+**${t.points}**
+- 3 to 5 bullets, one idea each, short
+
+**${t.terms}** up to 3 important terms or concepts from this section, each with a plain one-line explanation. Leave this part out if there are none.`;
+}
+
+async function summarize(s) {
+  if (!s) return;
+  setUi({ side: true, tab: "claude" });
+  const last = state.chat[state.chat.length - 1];
+  if (last?.kind === "summary" && last.key === s.key && !last.error) { scrollToMsg(last); return; }
+  const cached = state.summaries[s.key];
+  const msg = { id: newId(), role: "assistant", kind: "summary", key: s.key, title: s.title, page: s.page, content: cached || "" };
+  state.chat.push(msg);
+  renderChat();
+  scrollToMsg(msg);
+  if (cached) { saveState(); return; }
+  await stream(msg, [{ role: "user", content: summaryPrompt(s) }]);
+  if (!msg.error && msg.content) {
+    state.summaries[s.key] = msg.content;
+    renderOutline();
+  }
+  saveState();
+}
+
+function askAbout(sel, existing = null) {
+  const a = existing || addAnnotation(sel, "highlight", "blue", { asked: true });
+  quote = { text: a.text, annId: a.id, page: a.rects[0].p };
+  setUi({ side: true, tab: "claude" });
+  renderQuote();
+  $("askInput").focus();
+}
+
+function renderQuote() {
+  $("quoteBox").hidden = !quote;
+  if (quote) $("quoteText").textContent = quote.text;
+  renderChips();
+}
+$("quoteClear").onclick = () => { quote = null; renderQuote(); };
+
+function renderChips() {
+  const zh = state.lang === "zh";
+  const chips = quote
+    ? (zh ? ["解释这个概念", "举个生活中的例子", "用一句话说清楚", "它在这里为什么重要"] : ["Explain this concept", "Give an everyday example", "Say it in one sentence", "Why does it matter here"])
+    : (zh ? ["高亮这一节的重要概念", "总结全文", "这篇文章的核心论点是什么"] : ["Highlight key concepts in this section", "Summarize the whole paper", "What is the core argument"]);
+  $("chips").innerHTML = chips.map((c) => `<button class="chip">${esc(c)}</button>`).join("");
+  $("chips").querySelectorAll(".chip").forEach((b) => (b.onclick = () => send(b.textContent)));
+}
+
+function contextFor(q) {
+  const a = findAnn(q.annId);
+  const lineIdx = doc.lines.findIndex((l) => l.page === q.page && a && l.box.y + l.box.h >= a.rects[0].y);
+  const s = sectionAtLine(Math.max(0, lineIdx));
+  let text = s ? sectionText(doc, s) : "";
+  const at = text.indexOf(q.text.slice(0, 40));
+  if (text.length > 8000) text = at >= 0 ? text.slice(Math.max(0, at - 4000), at + 4000) : text.slice(0, 8000);
+  return { section: s?.title || "", text };
+}
+
+function wholeDocText(limit = 200000) {
+  const t = sectionText(doc, { start: 0, end: doc.lines.length });
+  return t.length > limit ? t.slice(0, limit) + "\n[…]" : t;
+}
+
+function buildUserPrompt(question, q) {
+  if (q) {
+    const ctx = contextFor(q);
+    return `I'm reading "${meta.title}". I highlighted this passage on page ${q.page}${ctx.section ? ` (section "${ctx.section}")` : ""}:
+
+<highlight>
+${q.text}
+</highlight>
+
+Surrounding text from the same section, for context:
+<document>
+${ctx.text}
+</document>
+
+My question about the highlighted passage: ${question}`;
+  }
+  // the section on screen, in full, so Claude can quote it even when the whole paper was cut short
+  const pos = readingPosition();
+  let where = "";
+  if (pos) {
+    let text = sectionText(doc, pos.section);
+    if (text.length > 30000) text = text.slice(0, 30000) + "\n[…]";
+    where = `\n\nI'm currently reading page ${pos.page}, section "${pos.section.title}". Its text:\n<document>\n${text}\n</document>`;
+  }
+  // first free question in this conversation: include the whole paper once
+  const hasDoc = state.chat.some((m) => m.role === "user" && m.withDoc);
+  if (!hasDoc) {
+    return { content: `I'm reading "${meta.title}". Here is its full text:
+
+<document>
+${wholeDocText()}
+</document>
+
+${question}${where}`, withDoc: true };
+  }
+  return question + where;
+}
+
+async function send(text) {
+  text = (text ?? $("askInput").value).trim();
+  if (!text || busy || !doc) return;
+  $("askInput").value = "";
+  autoGrow();
+  const built = buildUserPrompt(text, quote);
+  const prompt = typeof built === "string" ? built : built.content;
+  const user = { id: newId(), role: "user", content: text, prompt, quote: quote ? { ...quote } : null, withDoc: typeof built !== "string" };
+  quote = null;
+  renderQuote();
+  state.chat.push(user);
+  const reply = { id: newId(), role: "assistant", content: "" };
+  state.chat.push(reply);
+  renderChat();
+  await stream(reply, historyForApi(user));
+  saveState();
+}
+
+// Earlier turns go in short form; the newest question carries its full context.
+function historyForApi(latest) {
+  const turns = state.chat.filter((m) => !m.error && m.content && m.kind !== "summary" && m !== latest).slice(-8);
+  const msgs = turns.map((m) => ({ role: m.role, content: m.role === "user" ? (m.withDoc ? m.prompt : m.quote ? `About the passage "${m.quote.text.slice(0, 300)}": ${m.content}` : m.content) : m.content }));
+  msgs.push({ role: "user", content: latest.prompt });
+  // the paper's full text is sent with the first free question; keep it if that question scrolled out
+  const docMsg = state.chat.find((m) => m.role === "user" && m.withDoc);
+  if (docMsg && docMsg !== latest && !turns.includes(docMsg)) msgs.unshift({ role: "user", content: docMsg.prompt }, { role: "assistant", content: "OK, I have the document." });
+  return msgs;
+}
+
+async function stream(msg, messages) {
+  busy = true;
+  msg.content = "";
+  msg.error = false;
+  msg.pending = true;
+  renderMsg(msg);
+  try {
+    const res = await fetch("/api/claude", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages, lang: state.lang }),
+    });
+    checkResponse(res);
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let frame = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      msg.content += dec.decode(value, { stream: true });
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; renderMsg(msg); });
+    }
+    const errAt = msg.content.indexOf("[[ERROR]]");
+    if (errAt >= 0) {
+      msg.error = true;
+      msg.content = msg.content.slice(errAt + 9).trim();
+    } else if (msg.kind !== "summary") {
+      applyClaudeAnnotations(msg);
+    }
+  } catch (e) {
+    msg.error = true;
+    msg.content = "连接失败：" + e.message;
+  } finally {
+    msg.pending = false;
+    busy = false;
+    renderMsg(msg);
+  }
+}
+
+// ---------- highlights and notes written by Claude ----------
+
+const ANN_BLOCK = /```annotations\s*([\s\S]*?)(```|$)/;
+
+function applyClaudeAnnotations(msg) {
+  const m = msg.content.match(ANN_BLOCK);
+  if (!m) return;
+  msg.content = msg.content.replace(ANN_BLOCK, "").trim();
+  let items;
+  try { items = JSON.parse(m[1].trim()); } catch { msg.missed = -1; return; }
+  if (!Array.isArray(items)) return;
+  const added = [];
+  let missed = 0;
+  for (const it of items) {
+    if (!it || typeof it.quote !== "string") continue;
+    const hit = findQuote(doc, it.quote, Number(it.page) || null);
+    if (!hit) { missed++; continue; }
+    const dup = state.annotations.some((a) => a.by === "claude" && a.text === it.quote && a.rects[0].p === hit.page);
+    if (dup) continue;
+    const a = {
+      id: newId(), type: "highlight", color: COLORS.includes(it.color) ? it.color : "yellow",
+      text: it.quote, rects: mergeRects(hit.rects), note: String(it.note || "").trim(), createdAt: Date.now(), by: "claude",
+    };
+    state.annotations.push(a);
+    added.push(a.id);
+  }
+  msg.added = added;
+  msg.missed = missed;
+  redrawAll();
+  renderAnnList();
+  const first = findAnn(added[0]);
+  if (first) jumpTo(first.rects[0].p, first.rects[0].y, first);
+}
+
+function undoClaudeAnnotations(msg) {
+  const ids = new Set(msg.added || []);
+  const pages = state.annotations.filter((a) => ids.has(a.id)).flatMap((a) => a.rects.map((r) => r.p));
+  state.annotations = state.annotations.filter((a) => !ids.has(a.id));
+  msg.added = [];
+  msg.undone = true;
+  redrawPages(pages);
+  renderAnnList();
+  renderMsg(msg);
+  saveState();
+}
+
+function addedCardHtml(m) {
+  if (m.undone) return `<div class="ann-card muted">已撤销这些高亮</div>`;
+  if (m.missed === -1) return `<div class="ann-card muted">高亮数据格式有误，没能加到文中，可以再问一次。</div>`;
+  const anns = (m.added || []).map(findAnn).filter(Boolean);
+  if (!anns.length && !m.missed) return "";
+  const items = anns.map((a) => `<button class="ann-card-item" data-goto="${a.id}">
+      <span class="dot c-${a.color}"></span><span class="qt">${esc(a.text)}</span><small>p.${a.rects[0].p}</small></button>`).join("");
+  return `<div class="ann-card">
+    <div class="ann-card-head">${icon("highlight")}<span>在文中添加了 ${anns.length} 条高亮和注释</span>
+      ${anns.length ? `<button class="undo" data-undo="${m.id}">撤销</button>` : ""}</div>
+    ${items}
+    ${m.missed ? `<div class="miss">有 ${m.missed} 条没在原文里找到，已跳过</div>` : ""}
+  </div>`;
+}
+
+function md(text) {
+  return window.DOMPurify.sanitize(window.marked.parse(text || "", { breaks: true }));
+}
+
+function msgHtml(m) {
+  if (m.role === "user") {
+    return `${m.quote ? `<div class="q" data-ann="${m.quote.annId}">${esc(m.quote.text)}</div>` : ""}<div class="bubble">${esc(m.content)}</div>`;
+  }
+  // while streaming, hide the raw highlight data and say what's happening instead
+  const cut = m.pending ? m.content.indexOf("```annotations") : -1;
+  const shown = cut >= 0 ? m.content.slice(0, cut) : m.content;
+  const body = m.pending && !shown
+    ? `<div class="md thinking typing">${m.kind === "summary" ? "正在读这一节" : cut >= 0 ? "正在文中标注" : "思考中"}</div>`
+    : `<div class="md ${m.pending && cut < 0 ? "typing" : ""}">${md(shown)}</div>${cut >= 0 ? `<div class="md thinking typing">正在文中标注</div>` : ""}`;
+  if (m.kind === "summary") {
+    return `<div class="sum-head" data-jump="${esc(m.key)}">${icon("sparkle")}<span>${esc(m.title)}</span><small>p.${m.page} ↗</small></div>${body}`;
+  }
+  return body + addedCardHtml(m);
+}
+
+function renderMsg(m) {
+  let el = $("chat").querySelector(`[data-msg="${m.id}"]`);
+  if (!el) { renderChat(); return; }
+  el.className = msgClass(m);
+  el.innerHTML = msgHtml(m);
+  // a summary is read from its title down; chat replies follow the newest text
+  if (m.kind === "summary") scrollToMsg(m);
+  else scrollChatToEnd();
+}
+
+const msgClass = (m) => `msg ${m.role} ${m.kind || ""} ${m.error ? "error" : ""}`;
+
+function renderChat() {
+  const chat = $("chat");
+  if (!state.chat.length) {
+    chat.innerHTML = `<div class="chat-empty"><h4>有不懂的地方，直接问</h4>
+      <ol><li>选中文字 → 右键 → <b>问 Claude</b>（或按 <b>A</b>）</li>
+      <li>点击章节标题或左边的 <b>✦</b>，得到这一节的速读总结</li>
+      <li>也可以直接在下面输入问题</li></ol></div>`;
+    renderChips();
+    return;
+  }
+  chat.innerHTML = state.chat.map((m) => `<div class="${msgClass(m)}" data-msg="${m.id}">${msgHtml(m)}</div>`).join("");
+  renderChips();
+  scrollChatToEnd();
+}
+
+$("chat").addEventListener("click", (e) => {
+  const go = e.target.closest("[data-goto]");
+  if (go) { const a = findAnn(go.dataset.goto); if (a) jumpTo(a.rects[0].p, a.rects[0].y, a); return; }
+  const undo = e.target.closest("[data-undo]");
+  if (undo) { const m = state.chat.find((x) => x.id === undo.dataset.undo); if (m) undoClaudeAnnotations(m); return; }
+  const head = e.target.closest("[data-jump]");
+  if (head) { const s = doc?.sections.find((x) => x.key === head.dataset.jump); if (s) jumpTo(s.page, s.box?.y ?? 0); return; }
+  const q = e.target.closest(".q[data-ann]");
+  if (q) { const a = findAnn(q.dataset.ann); if (a) jumpTo(a.rects[0].p, a.rects[0].y, a); }
+});
+
+function scrollToMsg(m) {
+  const el = $("chat").querySelector(`[data-msg="${m.id}"]`);
+  if (el) $("chat").scrollTop += el.getBoundingClientRect().top - $("chat").getBoundingClientRect().top - 8;
+}
+
+function scrollChatToEnd() {
+  const c = $("chat");
+  c.scrollTop = c.scrollHeight;
+}
+
+function autoGrow() {
+  const ta = $("askInput");
+  ta.style.height = "auto";
+  ta.style.height = Math.min(ta.scrollHeight, 160) + "px";
+}
+$("askInput").addEventListener("input", autoGrow);
+$("askInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+});
+$("askSend").onclick = () => send();
+
+const newId = () => crypto.randomUUID().slice(0, 12);
+
+// ---------- 划重点: Claude marks the sentences a close reading depends on ----------
+// Kept apart from the reader's own annotations: one colour, one switch, never listed one by one.
+
+const SKIP_SECTIONS = /^(references?|bibliography|works cited|acknowledg|contributors|table of contents|参考文献|致谢|目录)/i;
+const CHUNK_CHARS = 36000;
+let keyRun = null; // { done, total, errors, lastError } while Claude is working
+
+// The paper split into page ranges small enough for one request each; reference lists are left out.
+function keyChunks() {
+  const pageText = new Map();
+  for (const l of doc.lines) {
+    if (SKIP_SECTIONS.test(sectionAtLine(l.index)?.title.trim() || "")) continue;
+    pageText.set(l.page, (pageText.get(l.page) || "") + l.text + "\n");
+  }
+  const chunks = [];
+  let cur = null;
+  for (const [page, text] of [...pageText].sort((a, b) => a[0] - b[0])) {
+    if (!cur || cur.len + text.length > CHUNK_CHARS) { cur = { pages: [], text: "", len: 0 }; chunks.push(cur); }
+    cur.pages.push(page);
+    cur.text += `[Page ${page}]\n${text}`;
+    cur.len += text.length;
+  }
+  chunks.forEach((c) => (c.key = `${c.pages[0]}-${c.pages[c.pages.length - 1]}`));
+  return chunks;
+}
+
+function keyPrompt(c) {
+  return `I'm reading "${meta.title}" closely. Below are pages ${c.pages[0]}–${c.pages[c.pages.length - 1]} (pages are marked [Page N]).
+
+<document>
+${c.text}
+</document>
+
+Pick the sentences I must understand to follow this paper: the thesis and main claims, key definitions, central findings or evidence, the core steps of the argument, conclusions and important caveats.
+Skip background filler, examples that only illustrate, author lists, captions, citations and boilerplate.
+Be selective: about 1–3 per page where the text is dense, none where nothing matters; never more than about 15% of the text.
+
+Reply with ONLY a JSON array, no other text:
+[{"page": 12, "quote": "sentence copied exactly from the document"}]
+Each quote: copied character for character from the text above, from one page, a full sentence or its key clause (5–40 words). No ellipses.`;
+}
+
+async function claudeText(content) {
+  const res = await fetch("/api/claude", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages: [{ role: "user", content }], lang: state.lang }),
+  });
+  checkResponse(res);
+  const text = await res.text();
+  const err = text.indexOf("[[ERROR]]");
+  if (err >= 0) throw new Error(text.slice(err + 9).trim());
+  return text;
+}
+
+function parseJsonArray(text) {
+  const a = text.indexOf("["), b = text.lastIndexOf("]");
+  if (a < 0 || b < a) return [];
+  try { const v = JSON.parse(text.slice(a, b + 1)); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+
+async function runKeyPoints(restart = false) {
+  if (keyRun || !doc) return;
+  const chunks = keyChunks();
+  if (restart || !state.keypoints) state.keypoints = { items: [], doneChunks: [], visible: true };
+  const kp = state.keypoints;
+  kp.visible = true;
+  redrawAll();
+  const todo = chunks.filter((c) => !kp.doneChunks.includes(c.key));
+  keyRun = { done: chunks.length - todo.length, total: chunks.length, errors: 0, lastError: "" };
+  renderKeyBtn();
+  saveState();
+
+  let next = 0;
+  const worker = async () => {
+    while (next < todo.length) {
+      const c = todo[next++];
+      try {
+        for (const it of parseJsonArray(await claudeText(keyPrompt(c)))) {
+          if (!it || typeof it.quote !== "string") continue;
+          const hit = findQuote(doc, it.quote, Number(it.page) || c.pages[0]);
+          if (!hit || !c.pages.includes(hit.page) || kp.items.some((k) => k.text === it.quote)) continue;
+          kp.items.push({ id: newId(), text: it.quote, rects: mergeRects(hit.rects) });
+        }
+        kp.doneChunks.push(c.key);
+        redrawPages(c.pages);
+      } catch (e) {
+        keyRun.errors++;
+        keyRun.lastError = e.message;
+      }
+      keyRun.done++;
+      renderKeyBtn();
+      saveState();
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]); // three page ranges at a time
+
+  const { errors, lastError } = keyRun;
+  keyRun = null;
+  renderKeyBtn();
+  if (errors) toast(`有 ${errors} 部分没划完（${lastError.slice(0, 60)}）。再点「划重点」可以继续。`, 6000);
+  else toast(`已划出 ${kp.items.length} 句重点`);
+}
+
+function renderKeyBtn() {
+  const b = $("keyBtn");
+  const kp = state?.keypoints;
+  if (keyRun) {
+    b.innerHTML = `${icon("marker")}<span>划重点中 ${keyRun.done}/${keyRun.total}</span>`;
+    b.classList.add("active", "working");
+    return;
+  }
+  b.classList.remove("working");
+  b.innerHTML = `${icon("marker")}<span>划重点</span>`;
+  b.classList.toggle("active", !!kp?.visible && kp.items.length > 0);
+}
+
+function setKeysVisible(v) {
+  state.keypoints.visible = v;
+  redrawAll();
+  renderKeyBtn();
+  saveState();
+}
+
+$("keyBtn").onclick = () => {
+  if (!doc) { toast("还在读取文档，稍等一下"); return; }
+  if (keyRun) { toast("正在划重点，可以先继续读，划好的会陆续出现"); return; }
+  const kp = state.keypoints;
+  if (!kp) { runKeyPoints(); return; }
+  const incomplete = keyChunks().some((c) => !kp.doneChunks.includes(c.key));
+  const r = $("keyBtn").getBoundingClientRect();
+  showMenu(r.left, r.bottom + 6, [
+    { heading: true, label: `已划出 ${kp.items.length} 句重点${incomplete ? "（还没划完）" : ""}` },
+    kp.visible
+      ? { icon: "eyeOff", label: "隐藏重点", onClick: () => setKeysVisible(false) }
+      : { icon: "eye", label: "显示重点", onClick: () => setKeysVisible(true) },
+    ...(incomplete ? [{ icon: "marker", label: "继续划完剩下的部分", onClick: () => runKeyPoints() }] : []),
+    { icon: "sparkle", label: "重新划重点", onClick: () => runKeyPoints(true) },
+    "hr",
+    { icon: "trash", label: "清除所有重点", danger: true, onClick: () => { state.keypoints = null; redrawAll(); renderKeyBtn(); saveState(); } },
+  ]);
+};
+
+function removeKeyPoint(k) {
+  state.keypoints.items = state.keypoints.items.filter((x) => x !== k);
+  redrawPages(k.rects.map((r) => r.p));
+  saveState();
+}
+
+// Turning a key point into a normal annotation lets the reader colour it, add a note or ask about it.
+function keyToAnnotation(k, color, extra = {}) {
+  removeKeyPoint(k);
+  const a = { id: newId(), type: "highlight", color, text: k.text, rects: k.rects, note: "", createdAt: Date.now(), ...extra };
+  state.annotations.push(a);
+  redrawPages(a.rects.map((r) => r.p));
+  renderAnnList();
+  saveState();
+  return a;
+}
+
+function keyPointMenu(k, x, y) {
+  showMenu(x, y, [
+    { heading: true, label: "Claude 划的重点" },
+    { icon: "sparkle", label: "问 Claude", onClick: () => askAbout(null, keyToAnnotation(k, "blue", { asked: true })) },
+    { icon: "note", label: "记笔记", onClick: () => { const a = keyToAnnotation(k, "yellow"); openNoteEditor(a, annRect(a)); } },
+    { icon: "highlight", label: "转为我的高亮", onClick: () => keyToAnnotation(k, "yellow") },
+    { icon: "copy", label: "复制", onClick: () => navigator.clipboard.writeText(k.text).then(() => toast("已复制")) },
+    "hr",
+    { icon: "x", label: "不是重点，移除", onClick: () => removeKeyPoint(k) },
+  ]);
+}
+
+// ---------- export ----------
+
+$("exportBtn").onclick = async () => {
+  if (!pdf) return;
+  if (!state.annotations.length && !state.keypoints?.visible) { toast("还没有标注，先高亮或记点笔记吧"); return; }
+  const btn = $("exportBtn");
+  btn.disabled = true;
+  try {
+    const bytes = new Uint8Array(await (await fetch(`/api/docs/${docId}/file`)).arrayBuffer());
+    const keys = state.keypoints?.visible
+      ? state.keypoints.items.map((k) => ({ type: "highlight", color: "key", rects: k.rects, note: "", createdAt: Date.now() }))
+      : [];
+    const out = await buildAnnotatedPdf(pdf, bytes, [...keys, ...state.annotations]);
+    const result = await saveBytes(out, `${meta.title}（标注版）.pdf`);
+    if (result === "saved") toast("已保存");
+    if (result === "downloaded") toast("已保存到「下载」文件夹");
+  } catch (e) {
+    console.error(e);
+    toast("导出失败：" + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+// ---------- focus ruler, read aloud, paper card (each in its own module; see AGENTS.md) ----------
+
+function checkResponse(res) {
+  if (res.status === 401) {
+    location.href = "/login?next=" + encodeURIComponent(location.pathname);
+    throw new Error("请重新登录");
+  }
+  if (!res.ok) throw new Error(`服务器错误 ${res.status}`);
+}
+
+/** Stream a Claude reply; onText(textSoFar) is called at most once per frame. Resolves to the full text. */
+async function streamClaude(messages, onText) {
+  const res = await fetch("/api/claude", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages, lang: state.lang }),
+  });
+  checkResponse(res);
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let text = "";
+  let frame = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    text += dec.decode(value, { stream: true });
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (!text.includes("[[ERROR]]")) onText(text); });
+  }
+  const err = text.indexOf("[[ERROR]]");
+  if (err >= 0) throw new Error(text.slice(err + 9).trim());
+  return text;
+}
+
+const ruler = createRuler({ container, el: $("ruler"), button: $("rulerBtn"), doc: () => doc, pageDiv, pageAt });
+$("rulerBtn").onclick = () => ruler.toggle();
+addEventListener("resize", () => ruler.render());
+
+const tts = createReadAloud({
+  container, el: $("player"), button: $("speakBtn"), icon, toast, ruler, findQuote,
+  doc: () => doc, pageDiv, redrawPages, sectionAtLine,
+  lineAtReadingPosition: () => ruler.lineAtReadingPosition(),
+});
+$("speakBtn").onclick = () => tts.toggle();
+
+const card = createPaperCard({
+  el: $("cardBody"), docId, api, icon, toast, md, jumpTo, saveState, streamClaude, wholeDocText,
+  doc: () => doc, state: () => state, meta: () => meta,
+});
+
+init().catch((e) => {
+  console.error(e);
+  $("loading").textContent = "打开失败：" + e.message;
+});

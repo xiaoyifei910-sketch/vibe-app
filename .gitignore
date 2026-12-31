@@ -1,0 +1,30 @@
+# Personal data: PDFs, notes, chats, accounts (password hashes) and the login-signing key. Never commit.
+data/
+*.key
+users.json
+
+# Secrets / local config
+.env
+.env.*
+!.env.example
+
+# Dependencies and build output
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+dist/
+build/
+
+# Test output
+.pytest_cache/
+playwright-report/
+test-results/
+
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

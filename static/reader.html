@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Focus Reader</title>
+  <script>
+    try { const t = localStorage.getItem("fr-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+  </script>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%225%22 fill=%22%23a51c30%22/%3E%3Ctext x=%2216%22 y=%2223%22 font-family=%22Georgia,serif%22 font-size=%2220%22 font-weight=%22700%22 fill=%22white%22 text-anchor=%22middle%22%3EF%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/lib/pdfjs/pdf_viewer.css" />
+  <link rel="stylesheet" href="/static/common.css" />
+  <link rel="stylesheet" href="/static/reader.css" />
+  <script src="/static/lib/pdf-lib.min.js"></script>
+  <script src="/static/lib/marked.min.js"></script>
+  <script src="/static/lib/purify.min.js"></script>
+</head>
+<body>
+  <header class="rbar">
+    <div class="rbar-left">
+      <a class="btn ghost icon-only" href="/" id="backBtn" title="返回书架"></a>
+      <button class="btn ghost icon-only" id="outlineBtn" title="章节目录"></button>
+      <div class="doc-title" id="docTitle"></div>
+    </div>
+    <div class="rbar-mid">
+      <div class="pager">
+        <input id="pageInput" inputmode="numeric" aria-label="页码" value="1" />
+        <span>/ <span id="pageCount">–</span></span>
+      </div>
+      <div class="zoom">
+        <button class="btn ghost icon-only" id="zoomOut" title="缩小"></button>
+        <button class="btn ghost zoom-label" id="zoomLabel" title="适合宽度">100%</button>
+        <button class="btn ghost icon-only" id="zoomIn" title="放大"></button>
+      </div>
+    </div>
+    <div class="rbar-right">
+      <button class="btn ghost icon-only" id="rulerBtn" title="阅读尺（F）：只亮出正在读的那一行。↑ ↓ 逐行移动，Shift+F 切换 1 行 / 3 行"></button>
+      <button class="btn ghost icon-only" id="speakBtn" title="朗读（从当前位置开始）。选中文字后按 R 只读选中部分"></button>
+      <button class="btn" id="keyBtn" title="让 Claude 把精读这篇文章需要理解的重点句子划出来"></button>
+      <button class="btn" id="exportBtn" title="把高亮和笔记写进一份新的 PDF"></button>
+      <button class="btn ghost icon-only" id="themeBtn"></button>
+      <button class="btn" id="sideBtn"></button>
+    </div>
+  </header>
+  <div class="readbar"><div id="readProgress"></div></div>
+
+  <div class="rbody">
+    <aside class="outline" id="outline" aria-label="章节目录">
+      <div class="resizer" data-resize="outline" title="拖动调整宽度，双击恢复" role="separator" aria-orientation="vertical"></div>
+      <div class="panel-head">
+        <span>章节</span>
+        <span class="hint">点 ✦ 看总结</span>
+      </div>
+      <div class="outline-list" id="outlineList"><div class="muted pad">正在分析章节…</div></div>
+    </aside>
+
+    <div class="stage">
+      <div id="viewerContainer">
+        <div id="viewer" class="pdfViewer"></div>
+      </div>
+      <div class="ruler" id="ruler" hidden></div>
+      <div class="player" id="player" hidden>
+        <button class="pbtn" id="ttsPrev" title="上一句"></button>
+        <button class="pbtn main" id="ttsPlay" title="暂停 / 继续"></button>
+        <button class="pbtn" id="ttsNext" title="下一句"></button>
+        <span class="pcount" id="ttsCount"></span>
+        <button class="pbtn rate" id="ttsRate" title="语速"></button>
+        <select class="pvoice" id="ttsVoice" title="声音"></select>
+        <button class="pbtn" id="ttsStop" title="停止朗读 (Esc)"></button>
+      </div>
+      <div class="loading" id="loading">正在打开…</div>
+    </div>
+
+    <aside class="side" id="side" aria-label="侧栏">
+      <div class="resizer" data-resize="side" title="拖动调整宽度，双击切换宽 / 窄" role="separator" aria-orientation="vertical"></div>
+      <div class="side-tabs">
+        <button class="tab-btn" data-tab="claude" id="tabClaudeBtn"></button>
+        <button class="tab-btn" data-tab="notes" id="tabNotesBtn"></button>
+        <button class="tab-btn" data-tab="card" id="tabCardBtn"></button>
+        <span class="spacer"></span>
+        <button class="btn ghost lang" id="langBtn" title="回答语言"></button>
+        <button class="btn ghost icon-only" id="sideClose" title="收起"></button>
+      </div>
+
+      <section class="tab" id="tab-claude">
+        <div class="chat" id="chat"></div>
+        <div class="composer">
+          <div class="quote" id="quoteBox" hidden>
+            <div class="quote-text" id="quoteText"></div>
+            <button class="quote-x" id="quoteClear" title="移除引用"></button>
+          </div>
+          <div class="chips" id="chips"></div>
+          <div class="input-row">
+            <textarea id="askInput" rows="1" placeholder="问 Claude 任何不懂的地方…"></textarea>
+            <button class="btn primary icon-only" id="askSend" title="发送 (Enter)"></button>
+          </div>
+        </div>
+      </section>
+
+      <section class="tab" id="tab-notes" hidden>
+        <div class="ann-list" id="annList"></div>
+      </section>
+
+      <section class="tab" id="tab-card" hidden>
+        <div class="papercard" id="cardBody"></div>
+      </section>
+    </aside>
+  </div>
+
+  <script type="module" src="/static/reader.js"></script>
+</body>
+</html>

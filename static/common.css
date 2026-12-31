@@ -1,0 +1,110 @@
+/* Harvard-inspired palette: crimson, black, white, beige. Change colours here only. */
+:root {
+  --bg: #ffffff;
+  --surface: #f7f2e9;      /* beige */
+  --surface-2: #eee6d8;
+  --border: #e4dccd;
+  --text: #1b1819;         /* near-black */
+  --muted: #6f665d;
+  --accent: #a51c30;       /* Harvard crimson */
+  --accent-hover: #8a1628;
+  --accent-soft: #f8e8ea;
+  --accent-text: #a51c30;
+  --danger: #c62828;
+  --shadow: 0 8px 28px rgba(40, 20, 20, 0.12), 0 1px 3px rgba(40, 20, 20, 0.08);
+  --viewer-bg: #efe9de;
+  --radius: 10px;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Songti SC", serif;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #121011;
+  --surface: #1c1918;
+  --surface-2: #262221;
+  --border: #342e2c;
+  --text: #f3eee6;
+  --muted: #a39a90;
+  --accent: #c8364b;
+  --accent-hover: #d9566a;
+  --accent-soft: #3a1a20;
+  --accent-text: #f08a98;
+  --danger: #ff6b6b;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --viewer-bg: #1a1716;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, textarea { font: inherit; color: inherit; }
+
+.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+.btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 34px; padding: 0 12px;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg); cursor: pointer; white-space: nowrap;
+  transition: background .12s, border-color .12s;
+}
+.btn:hover { background: var(--surface); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn.ghost { border-color: transparent; background: transparent; }
+.btn.ghost:hover { background: var(--surface-2); }
+.btn.icon-only { width: 34px; padding: 0; justify-content: center; }
+.btn.active { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; }
+.btn:focus-visible, .menu button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.menu {
+  position: fixed; z-index: 1000; min-width: 180px; padding: 6px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.menu button {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 7px 10px; border: 0; border-radius: 6px; background: none;
+  text-align: left; cursor: pointer;
+}
+.menu button:hover { background: var(--surface); }
+.menu button .kbd { margin-left: auto; color: var(--muted); font-size: 12px; }
+.menu button.danger { color: var(--danger); }
+.menu hr { border: 0; border-top: 1px solid var(--border); margin: 5px 4px; }
+.menu .label { padding: 4px 10px 2px; font-size: 12px; color: var(--muted); }
+
+.toast {
+  position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%);
+  background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 8px;
+  z-index: 2000; box-shadow: var(--shadow); font-size: 13px;
+}
+
+.modal-backdrop {
+  position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 1500;
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.modal {
+  width: 100%; max-width: 380px; background: var(--bg); border: 1px solid var(--border);
+  border-radius: 12px; padding: 20px; box-shadow: var(--shadow);
+}
+.modal h3 { margin: 0 0 12px; font-family: var(--serif); font-size: 19px; font-weight: 600; }
+.modal input {
+  width: 100%; height: 38px; padding: 0 12px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--surface); outline: none;
+}
+.modal input:focus { border-color: var(--accent); }
+.modal .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.modal p { margin: 0; color: var(--muted); }
+
+.btn:disabled { opacity: .55; cursor: default; }
+.btn.primary.danger { background: var(--danger); border-color: var(--danger); }
+a.btn { text-decoration: none; color: inherit; }

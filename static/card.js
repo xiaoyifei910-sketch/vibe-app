@@ -1,0 +1,117 @@
+// Paper card: a one-page brief of the whole reading (question, argument, method, evidence, limits, use).
+// Generated once by Claude from the full text, saved in state.card, shown in the side panel's 卡片 tab.
+// Page references written as "(p. 12)" become links that jump to that page.
+//
+// ctx (from reader.js): { el, doc(), state(), meta(), docId, saveState(), streamClaude(messages, onText),
+//                         wholeDocText(limit), md(text), jumpTo(page), icon(name), toast(msg), api }
+
+const HEADINGS = {
+  zh: ["一句话", "研究问题", "核心论点", "方法与材料", "关键证据", "局限", "怎么用它", "关键概念"],
+  en: ["In one line", "Question", "Argument", "Method & data", "Key evidence", "Limits", "How to use it", "Key terms"],
+};
+
+export function createPaperCard(ctx) {
+  let running = false;
+
+  function prompt() {
+    const lang = ctx.state().lang === "en" ? "en" : "zh";
+    const h = HEADINGS[lang];
+    return `I'm reading "${ctx.meta().title}". Write a one-page "paper card" I can review in two minutes before class or while writing.
+This card is the exception to the usual length rule: up to about 400 words.
+
+<document>
+${ctx.wholeDocText(150000)}
+</document>
+
+Use exactly this structure and these headings (Markdown):
+**${h[0]}:** the paper's main claim and why it matters, in one sentence.
+**Citation:** authors, year, title, venue — only what the text shows; write "?" for anything missing.
+
+### ${h[1]}
+One or two sentences.
+
+### ${h[2]}
+2–4 bullets: the thesis and the main steps of the argument.
+
+### ${h[3]}
+1–3 bullets: research design, cases, data, time period.
+
+### ${h[4]}
+3–5 bullets, each ending with its page as (p. N), using the [Page N] markers in the document.
+
+### ${h[5]}
+1–3 bullets: caveats the authors admit and obvious gaps.
+
+### ${h[6]}
+2–3 bullets: how this reading could be used in a policy memo or essay; what debate it speaks to.
+
+### ${h[7]}
+Up to 4 terms, each "**term** — plain one-line explanation".
+
+Always write page references as (p. N). Don't invent facts that aren't in the text.`;
+  }
+
+  // "(p. 12)" / "(pp. 12–14)" → a link that jumps to the first page
+  function linkPages(html) {
+    return html.replace(/\((pp?\.)\s?(\d{1,4})([–-]\d{1,4})?\)/g, (m, pp, a, b) => `<a class="pref" data-page="${a}">(${pp} ${a}${b || ""})</a>`);
+  }
+
+  function render(streaming = "") {
+    const card = ctx.state()?.card;
+    const el = ctx.el;
+    if (running) {
+      el.innerHTML = streaming
+        ? `<div class="md typing">${linkPages(ctx.md(streaming))}</div>`
+        : `<div class="card-wait thinking typing">正在通读全文，生成论文卡片</div>`;
+      return;
+    }
+    if (!card?.content) {
+      el.innerHTML = `<div class="card-empty">
+        <h4>论文卡片</h4>
+        <p>让 Claude 通读全文，生成一页速览：研究问题、核心论点、方法、关键证据（带页码）、局限，以及写作时可以怎么用它。</p>
+        <p class="muted">生成一次就会保存，下次打开直接看。</p>
+        <button class="btn primary" data-gen>${ctx.icon("card")}<span>生成论文卡片</span></button>
+      </div>`;
+      return;
+    }
+    el.innerHTML = `<div class="md">${linkPages(ctx.md(card.content))}</div>
+      <div class="card-foot">
+        <span class="muted">${new Date(card.createdAt).toLocaleDateString()} · ${card.lang === "en" ? "English" : "中文"}</span>
+        <span class="spacer"></span>
+        <button class="btn ghost" data-copy>${ctx.icon("copy")}<span>复制</span></button>
+        <button class="btn ghost" data-gen>${ctx.icon("refresh")}<span>重新生成</span></button>
+      </div>`;
+  }
+
+  async function generate() {
+    if (running) return;
+    if (!ctx.doc()) { ctx.toast("还在读取文档，稍等一下"); return; }
+    running = true;
+    render();
+    let text = "";
+    try {
+      text = await ctx.streamClaude([{ role: "user", content: prompt() }], (t) => render(t));
+      const state = ctx.state();
+      state.card = { content: text.trim(), lang: state.lang, createdAt: Date.now() };
+      ctx.saveState();
+      ctx.api(`/api/docs/${ctx.docId}`, { method: "PATCH", json: { hasCard: true } }).catch(() => {});
+    } catch (e) {
+      ctx.toast("生成失败：" + e.message, 5000);
+    } finally {
+      running = false;
+      render();
+    }
+  }
+
+  ctx.el.addEventListener("click", (e) => {
+    if (e.target.closest("[data-gen]")) { generate(); return; }
+    if (e.target.closest("[data-copy]")) {
+      navigator.clipboard.writeText(`# ${ctx.meta().title}\n\n${ctx.state().card.content}`).then(() => ctx.toast("已复制（Markdown）"));
+      return;
+    }
+    const p = e.target.closest("[data-page]");
+    if (p) ctx.jumpTo(Number(p.dataset.page));
+  });
+
+  return { render, generate, get running() { return running; } };
+}

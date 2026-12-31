@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Notes & highlights · Focus Reader</title>
+  <script>
+    try { const t = localStorage.getItem("fr-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+  </script>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%225%22 fill=%22%23a51c30%22/%3E%3Ctext x=%2216%22 y=%2223%22 font-family=%22Georgia,serif%22 font-size=%2220%22 font-weight=%22700%22 fill=%22white%22 text-anchor=%22middle%22%3EF%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/common.css" />
+  <link rel="stylesheet" href="/static/home.css" />
+  <link rel="stylesheet" href="/static/notes.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/"><span class="logo">F</span><span class="brand-name">Focus Reader</span></a>
+    <label class="search">
+      <span id="searchIcon"></span>
+      <input id="searchInput" type="search" placeholder="Search highlights and notes" autocomplete="off" />
+    </label>
+    <div class="top-actions">
+      <a class="btn" href="/" id="libBtn"></a>
+      <button class="btn ghost icon-only" id="themeBtn"></button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="folders filters" aria-label="Filters">
+      <div class="folder-sep"><span>Folder</span></div>
+      <select id="folderSel" class="sel"></select>
+      <div class="folder-sep"><span>Colour</span></div>
+      <div class="color-row" id="colorRow"></div>
+      <div class="folder-sep"><span>Show</span></div>
+      <div class="seg" id="typeSeg">
+        <button data-type="all" class="on">All</button>
+        <button data-type="notes">With notes</button>
+        <button data-type="claude">Claude's</button>
+      </div>
+      <div class="folder-sep"><span>Sort</span></div>
+      <div class="seg" id="sortSeg">
+        <button data-sort="doc" class="on">By reading</button>
+        <button data-sort="new">Newest</button>
+      </div>
+    </aside>
+    <main class="content">
+      <div class="content-head">
+        <h1>Notes &amp; highlights</h1>
+        <span class="count" id="summary"></span>
+      </div>
+      <div id="list"></div>
+    </main>
+  </div>
+  <script type="module" src="/static/notes.js"></script>
+</body>
+</html>

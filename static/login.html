@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sign in · Focus Reader</title>
+  <script>
+    try { const t = localStorage.getItem("fr-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+  </script>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%225%22 fill=%22%23a51c30%22/%3E%3Ctext x=%2216%22 y=%2223%22 font-family=%22Georgia,serif%22 font-size=%2220%22 font-weight=%22700%22 fill=%22white%22 text-anchor=%22middle%22%3EF%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/common.css" />
+  <link rel="stylesheet" href="/static/login.css" />
+</head>
+<body>
+  <main class="auth">
+    <div class="auth-brand"><span class="logo">F</span><span>Focus Reader</span></div>
+    <div class="auth-card">
+      <h1 id="authTitle">Sign in</h1>
+      <p class="auth-sub" id="authSub">Your readings, highlights and notes.</p>
+      <div class="auth-tabs" role="tablist">
+        <button role="tab" data-mode="login" class="on">Sign in</button>
+        <button role="tab" data-mode="signup">Create account</button>
+      </div>
+      <div class="auth-note" id="authNote" hidden></div>
+      <form id="authForm" novalidate>
+        <label class="field" id="nameField" hidden><span>Name</span><input name="name" autocomplete="name" maxlength="80" /></label>
+        <label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" required /></label>
+        <label class="field"><span>Password</span><input name="password" type="password" autocomplete="current-password" required minlength="8" /></label>
+        <div class="auth-error" id="authError" role="alert"></div>
+        <button class="btn primary submit" id="submitBtn" type="submit">Sign in</button>
+      </form>
+    </div>
+    <p class="auth-foot">Accounts live on the computer running Focus Reader. Each person only sees their own library.</p>
+  </main>
+  <script type="module" src="/static/login.js"></script>
+</body>
+</html>
