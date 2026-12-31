@@ -1,11 +1,14 @@
-# Focus Reader
+# vibe-app
+Vibe-coding app by Ella
+
+## Focus Reader
 
 帮你专注读论文的 PDF 阅读器：原样显示 PDF，点章节标题出速读总结，选中文字可以高亮 / 划线 / 记笔记 / 问 Claude。
 现在支持账号登录（每个人只看到自己的书架）、多层文件夹、从电脑导入文件夹结构、跨文章的笔记总览、阅读尺、朗读和论文卡片。
 
 > 给接手的 agent / 开发者：先读 [AGENTS.md](AGENTS.md)（架构、数据结构、约定、测试），改动记在 [CHANGELOG.md](CHANGELOG.md)，计划在 [ROADMAP.md](ROADMAP.md)。
 
-## 启动
+### 启动
 
 双击 `启动阅读器.command`（第一次可能要在「系统设置 → 隐私与安全性」里允许），或在终端里：
 
@@ -17,7 +20,7 @@ python3.14 server.py
 
 第一次打开要先**创建账号**。第一个账号会自动接管之前已有的全部文章、标注和对话。
 
-### 让别人也能用
+#### 让别人也能用
 
 默认只有这台电脑能打开。要让同一网络里的其他人注册、登录：
 
@@ -27,14 +30,14 @@ READER_HOST=0.0.0.0 python3.14 server.py
 
 然后把 `http://<这台电脑的 IP>:5178` 发给他们。注意：他们用 Claude 功能时，用的是这台电脑上登录的 Claude。`READER_ALLOW_SIGNUP=0` 可以关闭注册。
 
-## Claude 功能
+### Claude 功能
 
 总结和问答通过你电脑上的 Claude Code（`claude` 命令）完成，不需要 API key。
 如果侧栏提示登录失败，在终端运行 `claude`，输入 `/login` 登录一次即可。
 
 可选环境变量：`CLAUDE_MODEL`（默认 `opus`）、`READER_PORT`（默认 5178）。
 
-## 用法
+### 用法
 
 **书架（英文界面）**
 - **Folders**：文件夹可以多层嵌套；拖动文章或文件夹到另一个文件夹即可移动；⋯ 菜单里可以重命名、新建子文件夹、移动、删除。
@@ -50,6 +53,6 @@ READER_HOST=0.0.0.0 python3.14 server.py
 - **点已有标注**：改颜色、加笔记、删除。
 - **另存为**：把高亮和笔记写进一份新 PDF（Acrobat / 预览里显示为普通批注），原文件不变。
 
-## 数据
+### 数据
 
 所有账号、PDF、标注、对话都保存在 `data/` 文件夹里（每个账号在 `data/users/<id>/`）。备份这个文件夹即可。
